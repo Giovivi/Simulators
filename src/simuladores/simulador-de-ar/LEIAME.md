@@ -1,0 +1,170 @@
+# Simulador de ar
+
+Simulador interativo de escoamento de ar em duas dimensões, baseado no método de Lattice Boltzmann (LBM). Faz parte do aplicativo Simuladores e é aberto pela tela inicial do aplicativo. Não usa bibliotecas externas nem acesso à internet.
+
+Com ele dá para:
+
+- desenhar saídas de ar em qualquer lugar e direção, com velocidade, temperatura, formato (jato ou difuso), perfil, rajadas e turbulência próprios;
+- desenhar aberturas por onde o ar sai, paredes, vãos de porta e janela, círculos, retângulos giráveis e arredondados, polígonos e formas à mão livre;
+- abrir e fechar portas, janelas e saídas de ar;
+- importar a imagem de uma planta, que fica de fundo com o mapa de cores por cima;
+- importar a silhueta de um veículo e medir os coeficientes de arrasto e de sustentação em túnel de vento;
+- ver velocidade, pressão, vorticidade e temperatura, com partículas, linhas de corrente, vetores e média no tempo;
+- medir num ponto com a sonda (série temporal, frequência dominante e número de Strouhal), guardar resultados lado a lado e exportar imagem, CSV e a cena em JSON.
+
+## Arquivos
+
+| Arquivo | Conteúdo |
+|---|---|
+| `index.html`, `estilo.css` | página e estilo |
+| `js/lbm.js` | núcleo numérico: D2Q9 com colisão TRT, LES de Smagorinsky, temperatura em D2Q5, empuxo e contornos |
+| `js/cena.js` | elementos da cena em metros, conversão de unidades e rasterização na grade |
+| `js/cenarios.js` | cenários prontos |
+| `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
+| `js/app.js` | interface: ferramentas, painel, laço de simulação |
+| `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
+| `capa.png` | imagem do cartão na tela inicial |
+| `validacao/benchmark.js` | teste de validação (Schäfer e Turek, 1996), roda com Node.js |
+
+## 1. Modelo físico
+
+O ar é tratado como fluido newtoniano incompressível. Valem a continuidade e o balanço de quantidade de movimento (Navier-Stokes):
+
+$$\nabla\cdot\mathbf u = 0,\qquad \frac{\partial \mathbf u}{\partial t} + (\mathbf u\cdot\nabla)\mathbf u = -\frac{1}{\rho_0}\nabla p + \nu\nabla^2\mathbf u + \mathbf f .$$
+
+A hipótese de incompressibilidade é adequada para número de Mach $Ma = U/c \lesssim 0{,}3$. No ar a 20 °C ($c \approx 343$ m/s), isso vale até cerca de 100 m/s, o que inclui o vento de furacão do cenário pronto.
+
+A temperatura é transportada por advecção e difusão:
+
+$$\frac{\partial T}{\partial t} + \mathbf u\cdot\nabla T = \alpha\nabla^2 T .$$
+
+Quando a gravidade está ligada, o empuxo entra pela aproximação de Boussinesq, $\mathbf f = -\beta (T - T_0)\,\mathbf g$, com $\beta = 1/T_0$ (gás ideal, $T_0$ em kelvin). Essa aproximação vale para $\beta\,\Delta T \ll 1$, o que dá diferenças de algumas dezenas de kelvin em torno da temperatura ambiente. Na vista de cima (plantas) a gravidade fica perpendicular ao plano e deve ser desligada.
+
+Propriedades padrão do ar a 20 °C: $\nu = 1{,}51\times10^{-5}$ m²/s, $\alpha = 2{,}14\times10^{-5}$ m²/s ($Pr \approx 0{,}71$) e $\rho = p/(R T_0)$ com $R = 287{,}05$ J/(kg·K).
+
+## 2. Método numérico
+
+### 2.1 Lattice Boltzmann D2Q9
+
+O LBM resolve a equação de Boltzmann discretizada em 9 velocidades ($\mathbf e_k$) numa grade quadrada. A cada passo há uma colisão local e uma propagação para os vizinhos (Qian, d'Humières e Lallemand, 1992):
+
+$$f_k(\mathbf x + \mathbf e_k\Delta t, t+\Delta t) = f_k(\mathbf x,t) + \Omega_k + S_k ,$$
+
+$$f_k^{eq} = w_k\,\rho\left[1 + \frac{\mathbf e_k\cdot\mathbf u}{c_s^2} + \frac{(\mathbf e_k\cdot\mathbf u)^2}{2c_s^4} - \frac{\mathbf u^2}{2c_s^2}\right],\qquad c_s^2 = \tfrac13 .$$
+
+A expansão de Chapman-Enskog mostra que os momentos $\rho = \sum f_k$ e $\rho\mathbf u = \sum f_k\mathbf e_k$ obedecem às equações de Navier-Stokes com pressão $p = c_s^2\rho$ e viscosidade $\nu = c_s^2(\tau - \tfrac12)\Delta t$. O erro de compressibilidade é de ordem $Ma^2$ (Krüger et al., 2017, cap. 4; Chen e Doolen, 1998).
+
+### 2.2 Colisão TRT
+
+A colisão usa dois tempos de relaxação (TRT), um para a parte par e outro para a parte ímpar das populações (Ginzburg, Verhaeghe e d'Humières, 2008):
+
+$$\Omega_k = -\omega^+ (f_k^+ - f_k^{eq+}) - \omega^- (f_k^- - f_k^{eq-}),\qquad \omega^+ = 1/\tau,\quad \Lambda = \Big(\tfrac{1}{\omega^+} - \tfrac12\Big)\Big(\tfrac{1}{\omega^-} - \tfrac12\Big) = \tfrac14 .$$
+
+Com $\Lambda = 1/4$, o esquema é mais estável que o BGK de um só tempo quando $\tau$ se aproxima de 1/2.
+
+### 2.3 Turbulência: LES de Smagorinsky
+
+Na escala de salas, carros e casas, o número de Reynolds do ar real passa de $10^5$ e a grade não resolve as menores escalas. O modelo de Smagorinsky (1963) acrescenta uma viscosidade turbulenta $\nu_t = (C_s\Delta)^2|\bar S|$, calculada localmente pelo tensor de não equilíbrio (Hou et al., 1996):
+
+$$\tau_{ef} = \tfrac12\left(\tau_0 + \sqrt{\tau_0^2 + 18\sqrt2\,C_s^2\,|\Pi^{neq}|/\rho}\right),\qquad \Pi^{neq}_{\alpha\beta} = \sum_k e_{k\alpha}e_{k\beta}(f_k - f_k^{eq}) .$$
+
+O padrão é $C_s = 0{,}18$, ajustável no painel. A simulação é 2D, e a turbulência 2D tem dinâmica diferente da 3D (cascata inversa de energia). Por isso os vórtices simulados tendem a ser maiores e a durar mais que os reais.
+
+### 2.4 Temperatura (D2Q5) e empuxo
+
+A temperatura usa uma segunda distribuição com 5 velocidades e equilíbrio $g_k^{eq} = w_k T(1 + 3\,\mathbf e_k\cdot\mathbf u)$, com $\alpha = c_s^2(\tau_T - \tfrac12)$ (Krüger et al., 2017, cap. 8). O empuxo entra pelo termo de força de Guo, Zheng e Shi (2002a), com a correção de meio passo na velocidade, $\mathbf u = (\sum f_k\mathbf e_k + \tfrac12\mathbf F)/\rho$.
+
+### 2.5 Condições de contorno
+
+Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
+
+| Elemento | Condição | Referência |
+|---|---|---|
+| Parede, obstáculo | bounce-back: $f_k = f_{\bar k}$ (não deslizamento) | Ladd (1994); Ziegler (1993) |
+| Saída de ar (fonte) | bounce-back de parede em movimento: $f_k = f_{\bar k} + 6w_k\rho_0\,\mathbf e_k\cdot\mathbf u_w$ | Ladd (1994) |
+| Abertura | anti-bounce-back de pressão: $f_k = -f_{\bar k} + 2w_k\rho_w[1 + \tfrac92(\mathbf e_k\cdot\mathbf u)^2 - \tfrac32\mathbf u^2]$, com $\rho_w = 1$ | Krüger et al. (2017), sec. 5.3 |
+| Borda livre | reflexão especular (desliza sem atrito), para imitar campo aberto | |
+| Temperatura imposta | anti-bounce-back: $g_k = -g_{\bar k} + 2w_kT_w$ | Krüger et al. (2017), cap. 8 |
+| Parede isolada | bounce-back de $g$ (fluxo de calor nulo) | |
+
+Uma saída de ar desenhada no meio do ar funciona como um ventilador fino: empurra o ar de um lado para o outro. Uma saída encostada numa parede funciona como insuflamento. Uma faixa de saída de ar ao longo do chão, na direção do vento, faz o papel de chão móvel (estrada), como no cenário de túnel de vento.
+
+**Jato e difuso.** No formato difuso, a direção da velocidade varia ao longo da saída, de $-\theta$ a $+\theta$ em torno da direção principal, abrindo o ar em leque. É assim que funcionam as aletas de um difusor.
+
+**Perfis.** O perfil pode ser uniforme, parabólico (duto em regime laminar) ou atmosférico, pela lei de potência $u(z) = U(z/z_{ref})^{0{,}15}$, típica de terreno aberto (Simiu e Scanlan, 1996).
+
+**Turbulência na saída.** É uma flutuação suave no espaço e no tempo, com três modos senoidais de fase aleatória. Serve para quebrar simetrias, mas não reproduz um espectro de turbulência real.
+
+**Camada absorvente.** Perto das aberturas e das entradas de vento nas bordas, o tempo de relaxação cresce até $+0{,}25$ ao longo de 14 células. Isso amortece vórtices e ondas de pressão que chegam à fronteira e evita reflexões e instabilidade com refluxo. É uma técnica usual em LBM, que altera o escoamento só nessa faixa.
+
+### 2.6 Forças e coeficientes
+
+A força sobre cada obstáculo é calculada pela troca de quantidade de movimento nos links de contorno (Ladd, 1994; Mei et al., 2002):
+
+$$\mathbf F = \sum_{\text{links}} 2 f_{\bar k}\,\mathbf e_{\bar k} .$$
+
+O resultado é dado por metro de profundidade (N/m). Os coeficientes são $C_D = 2F_x/(\rho U^2 L)$ e $C_L = 2F_y/(\rho U^2 L)$. Para um obstáculo selecionado, $L$ é a sua altura projetada; para o total, é o comprimento característico do painel.
+
+## 3. Unidades e escalas
+
+A grade tem $N_x$ células na largura, então $\Delta x = L_x/N_x$. O passo de tempo é escolhido para que a maior velocidade das saídas de ar, $U_{max}$, corresponda a $u_{rede} = 0{,}08\,f$ em unidades de rede (Mach de rede de cerca de 0,14):
+
+$$\Delta t = \frac{\Delta x\,u_{rede}}{U_{max}},\qquad \nu_{rede} = \nu\frac{\Delta t}{\Delta x^2},\qquad \tau = 3\nu_{rede} + \tfrac12 .$$
+
+O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum ponto (velocidade de rede acima de 0,17), por exemplo em vãos estreitos ou em quinas.
+
+Conversões usadas na tela e no CSV:
+
+| Grandeza | Conversão |
+|---|---|
+| velocidade | $u = u_{rede}\,\Delta x/\Delta t$ |
+| pressão relativa | $p - p_0 = \rho_{ar}\,c_s^2(\rho_{rede} - 1)(\Delta x/\Delta t)^2$ |
+| vorticidade | $\omega = \omega_{rede}/\Delta t$ (positivo = anti-horário) |
+| força por metro | $F = F_{rede}\,\rho_{ar}\Delta x^3/\Delta t^2$ |
+
+**Reynolds simulado.** Para ficar estável, o método exige $\tau \ge \tau_{min}$ (0,51 por padrão; 0,502 no túnel de vento, com LES). Quando a viscosidade do ar real daria $\tau$ menor, a simulação usa a viscosidade efetiva $\nu_{ef} = c_s^2(\tau_{min} - \tfrac12)\Delta x^2/\Delta t$. O painel mostra o Reynolds do fluido real, $Re = UL/\nu$, e o simulado, $Re_{sim} = UL/\nu_{ef}$, destacando quando são diferentes. Por semelhança dinâmica, o resultado corresponde ao $Re_{sim}$. Para chegar mais perto do real, aumente a resolução ou reduza o domínio.
+
+Outros adimensionais exibidos: número de Prandtl $Pr = \nu/\alpha$, número de Richardson $Ri = g\beta\Delta T L/U^2$ (importância do empuxo frente à inércia) e Mach de rede.
+
+## 4. Validação
+
+O caso 2D-2 de Schäfer e Turek (1996) é um cilindro de diâmetro $D = 0{,}1$ m num canal de 2,2 × 0,41 m, com entrada parabólica de velocidade média 1 m/s e $Re = 100$. Para rodar:
+
+```
+node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8
+```
+
+| Grandeza | Simulador (440 × 82 células, D = 20 células) | Referência |
+|---|---|---|
+| $C_{D,max}$ | 3,33 | 3,22 a 3,24 |
+| $C_{L,max}$ | 1,04 | 0,99 a 1,01 |
+| Strouhal $St = fD/U$ | 0,297 | 0,295 a 0,305 |
+
+O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam cerca de 3 a 4 % acima, um desvio esperado para o bounce-back em escada, que representa a superfície curva com degraus de uma célula (Mei et al., 2002). Com 660 células na largura, o resultado é praticamente o mesmo ($C_{D,max} = 3{,}35$, $St = 0{,}298$).
+
+## 5. Limitações
+
+1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte central de um carro ignora o ar que passa pelas laterais. Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
+2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
+3. **Geometria em escada.** As paredes curvas e diagonais são aproximadas por células. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais.
+4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
+5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
+6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
+7. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
+
+## 6. Referências
+
+- Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
+- Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
+- Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
+- Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
+- Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
+- Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
+- Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
+- Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
+- Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
+- Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
+- Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
+- Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
+- Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
+- Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.

@@ -1,0 +1,163 @@
+/* Núcleo numérico: Lattice Boltzmann D2Q9 (escoamento) + D2Q5 (temperatura).
+ * Colisão TRT (two-relaxation-time), LES de Smagorinsky opcional,
+ * forçamento de Guo para empuxo (aproximação de Boussinesq),
+ * bounce-back no meio do link para paredes e troca de momento para forças.
+ * Convenção interna: x para a direita, y para BAIXO (linhas da grade).
+ * Todas as grandezas aqui estão em unidades de rede (dx = dt = 1, rho0 = 1). */
+var LBM = (function () {
+  'use strict';
+  var EX = [0, 1, 0, -1, 0, 1, -1, -1, 1];
+  var EY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+  var W = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36];
+  var OPP = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+  // direção espelhada em relação a uma borda horizontal (inverte e_y) e vertical (inverte e_x)
+  var ESPY = [0, 1, 4, 3, 2, 8, 7, 6, 5], ESPX = [0, 3, 2, 1, 4, 6, 5, 8, 7];
+  // D2Q5 para temperatura (c_s^2 = 1/3 com w0 = 1/3)
+  var TW = [1 / 3, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
+
+  var FLUIDO = 0, SOLIDO = 1, FONTE = 2, ABERTURA = 3;
+
+  function Solver(nx, ny) {
+    this.nx = nx; this.ny = ny; var N = this.N = nx * ny;
+    this.f = new Float32Array(9 * N); this.f2 = new Float32Array(9 * N);
+    this.h = new Float32Array(5 * N); this.h2 = new Float32Array(5 * N);
+    this.rho = new Float32Array(N); this.ux = new Float32Array(N); this.uy = new Float32Array(N);
+    this.T = new Float32Array(N);           // temperatura relativa (T - T0) em kelvin
+    this.tipo = new Uint8Array(N);
+    this.dono = new Int16Array(N).fill(-1);  // índice do elemento que ocupa a célula
+    this.fu = new Float32Array(N); this.fv = new Float32Array(N); this.fT = new Float32Array(N); // valores impostos (fontes/sólidos aquecidos)
+    this.Tfixa = new Uint8Array(N);
+    this.esponja = new Float32Array(N);      // acréscimo de tau junto às aberturas (camada absorvente)          // sólido com temperatura imposta
+    this.puxa = new Int32Array(9 * N);
+    // parâmetros (unidades de rede)
+    this.tau0 = 0.6; this.tauT = 0.6; this.les = true; this.cs = 0.18;
+    this.lambdaTRT = 0.25; this.gBeta = 0; // g*beta em unidades de rede (força por kelvin), positivo = empuxo para cima
+    this.termico = true;
+    this.forcas = new Float64Array(2 * 512); // força acumulada por elemento (troca de momento)
+    this.passos = 0; this.instavel = false;
+    this.bordas = { cima: false, baixo: false, esquerda: false, direita: false }; // true = livre (desliza)
+    this.reiniciar();
+  }
+
+  Solver.prototype.reiniciar = function () {
+    var N = this.N, f = this.f, h = this.h;
+    for (var i = 0; i < N; i++) {
+      this.rho[i] = 1; this.ux[i] = 0; this.uy[i] = 0; this.T[i] = 0;
+      for (var k = 0; k < 9; k++) f[k * N + i] = W[k];
+      for (k = 0; k < 5; k++) h[k * N + i] = 0;
+    }
+    this.passos = 0; this.instavel = false;
+  };
+
+  /* Recalcula, para cada célula e direção, de onde vem a população no passo de propagação.
+   * >=0: índice da célula vizinha; -1: borda do domínio (parede); <= -2: célula sólida -(s+2). */
+  Solver.prototype.montarVizinhanca = function () {
+    var nx = this.nx, ny = this.ny, N = this.N, tipo = this.tipo, p = this.puxa;
+    for (var y = 0; y < ny; y++) for (var x = 0; x < nx; x++) {
+      var i = y * nx + x;
+      for (var k = 0; k < 9; k++) {
+        var xs = x - EX[k], ys = y - EY[k], v;
+        if (xs < 0 || ys < 0 || xs >= nx || ys >= ny) {
+          // borda do domínio: parede (bounce-back) ou livre (reflexão especular, sem atrito)
+          var foraX = xs < 0 || xs >= nx, foraY = ys < 0 || ys >= ny, livre = false, kk = k;
+          if (foraY && !foraX) { livre = ys < 0 ? this.bordas.cima : this.bordas.baixo; kk = ESPY[k]; }
+          else if (foraX && !foraY) { livre = xs < 0 ? this.bordas.esquerda : this.bordas.direita; kk = ESPX[k]; }
+          v = livre ? -(N + 2 + kk) : -1;
+        }
+        else { var s = ys * nx + xs; v = tipo[s] !== FLUIDO ? -(s + 2) : s; }
+        p[k * N + i] = v;
+      }
+    }
+    // células que viraram sólido: zera velocidade; que viraram fluido: equilíbrio em repouso
+    for (i = 0; i < N; i++) if (tipo[i] !== FLUIDO) {
+      this.ux[i] = 0; this.uy[i] = 0; this.rho[i] = 1;
+      for (k = 0; k < 9; k++) this.f[k * N + i] = W[k];
+      for (k = 0; k < 5; k++) this.h[k * N + i] = TW[k] * this.T[i];
+    }
+  };
+
+  /* O laço principal é gerado com as 9 direções desenroladas (variáveis locais),
+   * o que é várias vezes mais rápido em JavaScript do que laços internos sobre k.
+   * Condições de contorno aplicadas no meio do link (half-way), na propagação:
+   *   parede (tipo 1):   bounce-back            f_k = f_opp
+   *   fonte (tipo 2):    bounce-back com parede em movimento (Ladd)  f_k = f_opp + 6 w_k rho0 (e_k . u_w)
+   *   abertura (tipo 3): anti-bounce-back de pressão  f_k = -f_opp + 2 w_k rho_w [1 + 4,5 (e_k.u)^2 - 1,5 u^2], rho_w = 1
+   *   borda livre:      reflexão especular (sem atrito), para simular campo aberto
+   * Temperatura (D2Q5): parede isolada = bounce-back; parede ou fonte com temperatura = anti-bounce-back
+   * (Dirichlet); abertura = equilíbrio local (gradiente nulo aproximado). */
+  function gerarNucleo() {
+    var L = [], k;
+    L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas;');
+    L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false;');
+    L.push('var omP0=1/tau0,omM0=1/(lam/(tau0-0.5)+0.5);');
+    L.push('for(var i=0;i<N;i++){var t=tipo[i];');
+    L.push('if(t!==0){if(t===2){UX[i]=FU[i]*rampa;UY[i]=FV[i]*rampa;rho[i]=1;TT[i]=FT[i];}continue;}');
+    L.push('var p,d,fo,sv,ts,uw=UX[i],vw=UY[i],uw2=uw*uw+vw*vw,eb;');
+    for (k = 0; k < 9; k++) {
+      var o = OPP[k];
+      if (k === 0) { L.push('var f0=f[i];'); continue; }
+      var ek = (EX[k] ? (EX[k] > 0 ? '+' : '-') + '(' : '(') ;
+      var eus = (EX[k] ? (EX[k] > 0 ? '+uw' : '-uw') : '') + (EY[k] ? (EY[k] > 0 ? '+vw' : '-vw') : '');
+      var euf = (EX[k] ? (EX[k] > 0 ? '+FU[sv]' : '-FU[sv]') : '') + (EY[k] ? (EY[k] > 0 ? '+FV[sv]' : '-FV[sv]') : '');
+      L.push('p=P[' + k + '*N+i];var f' + k + ';if(p>=0)f' + k + '=f[' + k + '*N+p];else{fo=f[' + o + '*N+i];' +
+        'if(p===-1)f' + k + '=fo;else{sv=-p-2;if(sv>=N)f' + k + '=f[(sv-N)*N+i];else{ts=tipo[sv];' +
+        'if(ts===1){f' + k + '=fo;d=dono[sv];if(d>=0){forcas[2*d]-=' + (2 * EX[k]) + '*fo;forcas[2*d+1]-=' + (2 * EY[k]) + '*fo;}}' +
+        'else if(ts===2)f' + k + '=fo+' + (6 * W[k]) + '*(' + euf + ')*rampa;' +
+        'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(1+4.5*eb*eb-1.5*uw2);}}}}');
+    }
+    L.push('var r=f0+f1+f2+f3+f4+f5+f6+f7+f8;var jx=f1-f3+f5-f6-f7+f8;var jy=f2-f4+f5+f6-f7-f8;');
+    L.push('if(!(r>0.3&&r<3)){instavel=true;r=1;}');
+    L.push('var Ti=TT[i];var h0,h1,h2,h3,h4;');
+    L.push('if(termico){');
+    for (k = 0; k < 5; k++) {
+      var o2 = OPP[k];
+      if (k === 0) { L.push('h0=h[i];'); continue; }
+      var eut = (EX[k] ? (EX[k] > 0 ? '+uw' : '-uw') : '') + (EY[k] ? (EY[k] > 0 ? '+vw' : '-vw') : '');
+      L.push('p=P[' + k + '*N+i];if(p>=0)h' + k + '=h[' + k + '*N+p];else if(p===-1)h' + k + '=h[' + o2 + '*N+i];else if(-p-2>=N)h' + k + '=h[(-p-2-N)*N+i];else{sv=-p-2;ts=tipo[sv];' +
+        'if(ts===3)h' + k + '=' + TW[k] + '*Ti*(1+3*(' + eut + '));' +
+        'else if(ts===2||Tfixa[sv])h' + k + '=-h[' + o2 + '*N+i]+' + (2 * TW[k]) + '*FT[sv];' +
+        'else h' + k + '=h[' + o2 + '*N+i];}');
+    }
+    L.push('Ti=h0+h1+h2+h3+h4;}');
+    L.push('var Fy=termico?-gb*Ti:0;var u=jx/r,v=(jy+0.5*Fy)/r;');
+    L.push('var uu=u*u+v*v;if(uu>0.12){var sc=Math.sqrt(0.12/uu);u*=sc;v*=sc;uu=0.12;}');
+    L.push('rho[i]=r;UX[i]=u;UY[i]=v;TT[i]=Ti;var q=1-1.5*uu,eu;');
+    for (k = 0; k < 9; k++) {
+      var eu2 = (EX[k] ? (EX[k] > 0 ? '+u' : '-u') : '') + (EY[k] ? (EY[k] > 0 ? '+v' : '-v') : '');
+      if (k === 0) L.push('var e0=' + W[0] + '*r*q;');
+      else L.push('eu=' + eu2 + ';var e' + k + '=' + W[k] + '*r*(q+3*eu+4.5*eu*eu);');
+    }
+    L.push('var omP=omP0,omM=omM0,ta=tau0+ESP[i];if(ta!==tau0){omP=1/ta;omM=1/(lam/(ta-0.5)+0.5);}');
+    L.push('if(les){var n1=f1-e1,n2=f2-e2,n3=f3-e3,n4=f4-e4,n5=f5-e5,n6=f6-e6,n7=f7-e7,n8=f8-e8;');
+    L.push('var pxx=n1+n3+n5+n6+n7+n8,pyy=n2+n4+n5+n6+n7+n8,pxy=n5-n6+n7-n8;');
+    L.push('var Q=Math.sqrt(pxx*pxx+pyy*pyy+2*pxy*pxy);var tau=0.5*(ta+Math.sqrt(ta*ta+cs2c*Q/r));omP=1/tau;omM=1/(lam/(tau-0.5)+0.5);}');
+    L.push('g[i]=f0-omP*(f0-e0);');
+    L.push('var cF=Fy!==0?(1-0.5*omP):0;');
+    for (k = 1; k < 9; k++) {
+      var o3 = OPP[k], ey = EY[k];
+      var eu3 = (EX[k] ? (EX[k] > 0 ? '+u' : '-u') : '') + (EY[k] ? (EY[k] > 0 ? '+v' : '-v') : '');
+      // termo de força de Guo com Fx = 0: w_k (1 - omega/2) [3 (e_y - v) + 9 (e.u) e_y] F_y
+      var Sk = '+cF*' + W[k] + '*Fy*(3*(' + ey + '-v)' + (ey ? '+9*(' + eu3 + ')*' + ey : '') + ')';
+      L.push('g[' + k + '*N+i]=f' + k + '-omP*(0.5*(f' + k + '+f' + o3 + ')-0.5*(e' + k + '+e' + o3 + '))-omM*(0.5*(f' + k + '-f' + o3 + ')-0.5*(e' + k + '-e' + o3 + '))' + Sk + ';');
+    }
+    L.push('if(termico){var a3=3*' + TW[1] + '*Ti;var c0=' + TW[0] + '*Ti,c1=' + TW[1] + '*Ti;');
+    L.push('hn[i]=h0-omT*(h0-c0);hn[N+i]=h1-omT*(h1-c1-a3*u);hn[2*N+i]=h2-omT*(h2-c1-a3*v);hn[3*N+i]=h3-omT*(h3-c1+a3*u);hn[4*N+i]=h4-omT*(h4-c1+a3*v);}');
+    L.push('}');
+    L.push('return instavel;');
+    return new Function('s', 'rampa', L.join('\n'));
+  }
+  var nucleo = gerarNucleo();
+
+  Solver.prototype.passo = function (rampa) {
+    var inst = nucleo(this, rampa);
+    var f = this.f; this.f = this.f2; this.f2 = f;
+    if (this.termico) { var h = this.h; this.h = this.h2; this.h2 = h; }
+    this.passos++;
+    if (inst) this.instavel = true;
+  };
+
+  Solver.prototype.zerarForcas = function () { this.forcas.fill(0); };
+
+  return { Solver: Solver, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
+})();
+if (typeof module !== 'undefined') module.exports = LBM;
