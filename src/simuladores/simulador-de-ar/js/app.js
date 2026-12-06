@@ -128,6 +128,7 @@
     zerarMedia(); E.linhasCache = null; E.forcasMed = {};
     if (av.fontes && av.semSaida) avisar('Não há abertura: o ar não tem por onde sair e a pressão sobe. Use a ferramenta Abertura.', true); else avisar('');
     if (novo) enquadrar();
+    atualizarSeletorQualidade();
   }
   function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
 
@@ -212,6 +213,38 @@
     }
     $('avisoMetaTexto').textContent = t; a.hidden = false;
   }
+  /* Qualidade: fração da resolução de referência da cena (cfg.nxRef, a do cenário ou da cena aberta).
+   * Como o custo de um segundo simulado cresce com nx^3 (seção 2.8 do LEIAME), 3/4 da resolução
+   * deixa o cálculo cerca de 2,4 vezes mais rápido e metade, cerca de 8 vezes. A física é a mesma;
+   * muda o que a grade consegue representar. */
+  var QUALIDADES = [
+    { id: 'precisa', nome: 'Precisa', f: 1, dica: 'Resolução completa da cena. Mais detalhe, mais lenta.' },
+    { id: 'equilibrada', nome: 'Equilibrada', f: 0.75, dica: '3/4 das células na largura: cerca de 2,4 vezes mais rápida. Detalhes um pouco maiores deixam de ser resolvidos.' },
+    { id: 'rapida', nome: 'Rápida', f: 0.5, dica: 'Metade das células na largura: cerca de 8 vezes mais rápida. Frestas e saídas de ar estreitas ficam grosseiras e a viscosidade numérica dobra.' }
+  ];
+  function nxQualidade(q) { return q.f === 1 ? E.cfg.nxRef : Math.max(NX_MIN_META, Math.round(E.cfg.nxRef * q.f / 8) * 8); }
+  function montarSeletorQualidade() {
+    var sel = $('selQualidade');
+    QUALIDADES.forEach(function (q, i) { sel.appendChild(el('option', { value: i, texto: q.nome, title: q.dica })); });
+    sel.appendChild(el('option', { value: 'outra', texto: 'Personalizada', title: 'Resolução escolhida à mão em Tamanho do domínio e escala.' }));
+    sel.addEventListener('change', function () { if (sel.value !== 'outra') aplicarQualidade(QUALIDADES[+sel.value]); });
+  }
+  function atualizarSeletorQualidade() {
+    var sel = $('selQualidade'); if (!sel || !sel.options.length) return;
+    var v = 'outra';
+    QUALIDADES.forEach(function (q, i) { if (nxQualidade(q) === E.cfg.nx && v === 'outra') v = String(i); });
+    sel.value = v; sel.options[sel.options.length - 1].hidden = v !== 'outra';
+    sel.title = v === 'outra' ? 'Resolução personalizada: ' + E.cfg.nx + ' células na largura.' : QUALIDADES[+v].dica;
+  }
+  function aplicarQualidade(q) {
+    var n = nxQualidade(q); if (n === E.cfg.nx) return;
+    guardarHistorico(true); E.cfg.nx = n; reconstruir(true); montarPainel(); montarPainelDominio();
+    var dx = E.cfg.largura / n, estreitas = E.elementos.filter(function (e) { return e.tipo === 'fonte' && !e.fechada && Math.hypot(e.x2 - e.x1, e.y2 - e.y1) < 4 * dx; }).length;
+    avisar('Qualidade ' + q.nome + ': ' + n + ' células na largura (Δx = ' + textoComprimento(dx) + ')' +
+      (q.f < 1 ? ', cerca de ' + fmt(1 / Math.pow(q.f, 3), 1) + ' vezes mais rápida que a Precisa; detalhes menores que cerca de ' + textoComprimento(2 * dx) + ' deixam de ser resolvidos' : '') +
+      (estreitas ? '. ' + estreitas + (estreitas > 1 ? ' saídas de ar ficam' : ' saída de ar fica') + ' com menos de 4 células' : '') + '. O ar foi reiniciado.', true);
+  }
+
   function aplicarResolucaoMeta() {
     var n = +$('btMetaResolucao').dataset.nx; if (!(n > 0)) return;
     guardarHistorico(true); E.cfg.nx = n; reconstruir(true); montarPainel(); montarPainelDominio();
@@ -228,6 +261,15 @@
     E.devolver = [sol.rho, sol.ux, sol.uy, sol.T];
     sol.rho = r.rho; sol.ux = r.ux; sol.uy = r.uy; sol.T = r.T; sol.passos = r.passos; sol.cortadas = r.cortadas; E.tempo = r.tempo;
     if (r.instavel) {
+      // com qualidade reduzida, a instabilidade costuma vir de passagens estreitas que ficaram com uma ou
+      // duas células (o ar acelera demais ali): volta para a qualidade seguinte, mais fina, antes de mexer na física
+      if (E.cfg.nxRef && E.cfg.nx < E.cfg.nxRef) {
+        var nxAntes = E.cfg.nx, prox = null;
+        QUALIDADES.slice().reverse().forEach(function (q) { if (!prox && nxQualidade(q) > nxAntes) prox = q; });
+        E.cfg.nx = nxQualidade(prox); reconstruir(true); montarPainel(); montarPainelDominio();
+        avisar('A simulação ficou instável com ' + nxAntes + ' células na largura: nesta cena, alguma passagem de ar estreita fica com uma ou duas células e o ar acelera demais ali. A qualidade voltou para ' + prox.nome + ' (' + E.cfg.nx + ' células) e o ar foi reiniciado.', true);
+        return;
+      }
       var ligouLES = !E.cfg.les, subiuTau = !ligouLES && E.cfg.tauMin && E.cfg.tauMin < Cena.TAU_MIN;
       E.cfg.les = true; if (subiuTau) E.cfg.tauMin = Cena.TAU_MIN;
       reconstruir(true);
@@ -1305,6 +1347,7 @@
   function atualizarBotaoPlay() { $('btPlay').textContent = E.rodando ? 'Pausar' : 'Continuar'; }
   function carregarCenario(nome) {
     var c = Cenarios.lista[nome].criar();
+    c.cfg.nxRef = c.cfg.nx; // resolução de referência (qualidade Precisa)
     E.cfg = c.cfg; E.elementos = c.elementos; E.sel = -1; E.sondaHist = {}; E.historico = []; E.faixaOk = false; E.rodando = true; atualizarBotaoPlay();
     if (E.campo === 'temperatura' && !E.cfg.termico) E.campo = 'velocidade';
     reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido();
@@ -1319,7 +1362,7 @@
     s.addEventListener('change', function () { carregarCenario(s.value); s.blur(); });
     $('btPlay').onclick = alternarPlay;
     $('btPasso').onclick = function () { E.rodando = false; atualizarBotaoPlay(); passoUnico(); };
-    montarSeletorVelocidade();
+    montarSeletorVelocidade(); montarSeletorQualidade();
     $('btMetaManter').onclick = function () { E.metaIgnorada = chaveMeta(); $('avisoMeta').hidden = true; };
     $('btMetaResolucao').onclick = aplicarResolucaoMeta;
     $('btReiniciar').onclick = function () { reconstruir(true); E.sondaHist = {}; };
@@ -1328,7 +1371,7 @@
     $('btAbrir').onclick = function () { $('arqCena').click(); };
     $('arqCena').onchange = function () {
       var f = this.files[0]; if (!f) return; var r = new FileReader();
-      r.onload = function () { try { guardarHistorico(true); var o = desserializar(r.result); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido(); } catch (err) { avisar('Arquivo de cena inválido.'); } };
+      r.onload = function () { try { guardarHistorico(true); var o = desserializar(r.result); if (!o.cfg.nxRef) o.cfg.nxRef = o.cfg.nx; E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido(); } catch (err) { avisar('Arquivo de cena inválido.'); } };
       r.readAsText(f); this.value = '';
     };
     $('arqPlanta').onchange = function () { if (this.files[0]) importarImagem(this.files[0], E.modoImport || 'planta'); this.value = ''; };
