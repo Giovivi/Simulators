@@ -140,6 +140,7 @@
     while (n < alvo && (performance.now() - t0) < orc) {
       Cena.atualizarFontes(sol, E.elementos, esc, E.tempo);
       sol.passo(Math.min(1, sol.passos / E.rampa));
+      if (sol.cortesPasso > 0) sol.ultimoCorte = sol.passos;
       E.tempo += esc.dt; n++;
       if (sol.instavel) break;
     }
@@ -177,6 +178,23 @@
       E.cfg.fatorU = f * 0.75; reconstruir();
       avisar('O ar acelerou bastante em algum ponto; o passo de tempo foi reduzido automaticamente para manter a precisão (fator ' + fmt(E.cfg.fatorU, 2) + ').', true);
     }
+  }
+  /* Células em que o núcleo limitou a velocidade (|u|^2 > LBM.U2_MAX) nos últimos JANELA_CORTE passos.
+   * Ali a colisão não conserva quantidade de movimento e o resultado deixa de ser físico. */
+  var JANELA_CORTE = 400;
+  function celulasCortadas() {
+    var sol = E.sol, lista = [];
+    if (!sol || !sol.ultimoCorte || sol.passos - sol.ultimoCorte >= JANELA_CORTE) return lista;
+    var lim = sol.passos - JANELA_CORTE, C = sol.corte;
+    for (var i = 0; i < sol.N; i++) if (C[i] > lim) lista.push(i);
+    return lista;
+  }
+  function mostrarCorte(lista) {
+    var a = $('avisoCorte');
+    if (!lista.length) { a.hidden = true; return; }
+    a.hidden = false;
+    a.textContent = 'Velocidade limitada pelo cálculo em ' + lista.length + (lista.length > 1 ? ' células' : ' célula') +
+      ' (marcadas em verde). Ali o resultado não é físico, e forças e velocidades próximas ficam comprometidas. Reduza a velocidade ou aumente a resolução.';
   }
   // campo exibido: instantâneo ou média no tempo
   function fonteDados() {
@@ -243,6 +261,14 @@
       E.linhasCache.forEach(function (l) { ctx.moveTo(a[0] + l[0] * k, a[1] + l[1] * k); for (var q = 2; q < l.length; q += 2) ctx.lineTo(a[0] + l[q] * k, a[1] + l[q + 1] * k); });
       ctx.stroke();
     }
+    var cortadas = celulasCortadas();
+    if (cortadas.length) { // destaca as células onde o núcleo limitou a velocidade
+      var lado = Math.max(k, 3 * dpr), nxC = sol.nx;
+      ctx.fillStyle = '#4fe39a';
+      for (var c = 0; c < cortadas.length; c++) { var ic = cortadas[c], xc = ic % nxC, yc = (ic - xc) / nxC; ctx.fillRect(a[0] + (xc + 0.5) * k - lado / 2, a[1] + (yc + 0.5) * k - lado / 2, lado, lado); }
+    }
+    mostrarCorte(cortadas);
+    E.nCortadas = cortadas.length;
     if (E.vetores) desenharVetores(F, a, k);
     if (E.particulas && E.parts) {
       rctx.globalCompositeOperation = 'destination-out'; rctx.fillStyle = 'rgba(0,0,0,0.06)'; rctx.fillRect(0, 0, rastro.width, rastro.height);
@@ -1042,7 +1068,8 @@
       ['Reynolds do fluido', fmt(Re, 0)],
       [esc.limitado ? 'Reynolds simulado' : 'Reynolds simulado', fmt(ReS, 0), esc.limitado],
       ['τ (relaxação)', fmt(esc.tau, 4)], ['ν efetiva', fmt(esc.nuEf, 7) + ' m²/s', esc.limitado],
-      ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3]
+      ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3],
+      ['Células com velocidade limitada', fmt(E.nCortadas || 0, 0), E.nCortadas > 0]
     ];
     if (c.termico) {
       var Tmax = c.T0, Tmin = c.T0; E.elementos.forEach(function (e) { if (e.temp != null) { Tmax = Math.max(Tmax, e.temp); Tmin = Math.min(Tmin, e.temp); } });
@@ -1054,6 +1081,7 @@
     if (ct) { linhas.push(['C_D total (obstáculos)', fmt(ct.cd, 3)]); linhas.push(['C_L total', fmt(ct.cl, 3)]); }
     box.innerHTML = linhas.map(function (l) { return '<span>' + l[0] + '</span><span' + (l[2] ? ' class="alerta"' : '') + '>' + l[1] + '</span>'; }).join('') +
       (esc.limitado ? '<span class="nota alerta" style="grid-column:1/3">A resolução não alcança a viscosidade pedida: a simulação usa ν efetiva maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + '). Os resultados correspondem ao Reynolds simulado. Para chegar mais perto, aumente a resolução ou reduza o domínio.</span>' : '') +
+      (E.nCortadas > 0 ? '<span class="nota alerta" style="grid-column:1/3">O cálculo limitou a velocidade em algumas células (Mach de rede acima de ' + fmt(Math.sqrt(3 * LBM.U2_MAX), 1) + '). Nelas a colisão não conserva quantidade de movimento e o resultado deixa de ser solução de Navier-Stokes.</span>' : '') +
       (Ma > 0.3 ? '<span class="nota alerta" style="grid-column:1/3">Mach de rede alto: efeitos de compressibilidade artificiais. Reduza a velocidade ou aumente a resolução.</span>' : '');
     atualizarForca();
   }

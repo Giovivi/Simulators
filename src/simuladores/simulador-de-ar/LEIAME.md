@@ -121,6 +121,8 @@ $$\Delta t = \frac{\Delta x\,u_{rede}}{U_{max}},\qquad \nu_{rede} = \nu\frac{\De
 
 O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum ponto (velocidade de rede acima de 0,17), por exemplo em vãos estreitos ou em quinas.
 
+**Limitador de velocidade.** Como salvaguarda de estabilidade, o núcleo limita a velocidade usada na colisão a $|\mathbf u|^2 \le 0{,}12$ em unidades de rede, isto é, $|\mathbf u| \le 0{,}35$, Mach de rede de cerca de 0,6. Acima disso, $\mathbf u$ é reescalado mantendo a direção. Esse corte não faz parte do método: o equilíbrio passa a ter quantidade de movimento $\rho\mathbf u_{lim} \ne \sum_k f_k\mathbf e_k$, então a colisão deixa de conservar quantidade de movimento na célula, ao contrário do que exige o operador de colisão (Krüger et al., 2017, cap. 3). Ali, e na vizinhança para onde as populações se propagam, o resultado deixa de ser solução de Navier-Stokes. Mesmo antes do corte, com Mach de rede acima de 0,3 o erro de compressibilidade, de ordem $Ma^2$, já não é desprezível. O controle automático do passo de tempo normalmente evita o corte; ele ainda pode ocorrer em transientes entre duas verificações ou quando o fator $f$ já chegou ao limite inferior. O simulador registra as células em que o corte agiu nos últimos 400 passos, marca-as em verde sobre o mapa, mostra um aviso na tela e a linha "Células com velocidade limitada" no painel Grandezas.
+
 **Tamanho do domínio.** A largura $L_x$ e a altura $L_y$ são definidas em metros no painel Tamanho do domínio e escala. Como $N_x$ fica fixo, mudar a largura muda $\Delta x$: um domínio maior com a mesma resolução tem células maiores, e detalhes menores que cerca de $2\Delta x$ deixam de ser resolvidos. Há dois modos:
 
 - *Manter os objetos*: os objetos conservam tamanho e posição em relação ao canto inferior esquerdo (chão e parede da esquerda). Elementos encostados na borda direita ou no teto acompanham essa borda, e os que vão de uma borda à oposta são esticados.
@@ -165,7 +167,8 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
-7. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
+7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
+8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
 
 ## 6. Referências
 
