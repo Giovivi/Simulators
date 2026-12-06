@@ -6,6 +6,7 @@
 <title>Simulador de ar (Lattice Boltzmann)</title>
 <link rel="stylesheet" href="estilo.css">
 <link rel="stylesheet" href="../../comum/plataforma.css">
+<link rel="stylesheet" href="../../comum/cronometro.css">
 </head>
 <body>
 <header>
@@ -60,6 +61,7 @@
     <p><b>Planta</b>: em Importar planta, escolha uma imagem; ela fica de fundo e os traços escuros e grossos viram paredes. Informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
     <p><b>Veículo</b>: em Importar veículo, escolha uma silhueta escura sobre fundo claro e informe o comprimento. O túnel de vento calcula C<sub>D</sub> e C<sub>L</sub> (corte 2D). Use Guardar para comparar e Ver comparação para pôr resultados lado a lado.</p>
     <p><b>Tamanho e escala</b>: em Tamanho do domínio e escala, informe a largura e a altura em metros. Escolha se os objetos mantêm o tamanho (ficam presos ao chão e à parede da esquerda) ou se a cena inteira é escalada junto. As réguas em cima e à esquerda mostram as distâncias em metros; a altura z é medida a partir da borda de baixo. A posição do cursor aparece no canto inferior direito.</p>
+    <p><b>Cronômetro</b>: no canto superior direito da simulação aparece o tempo físico simulado (minutos:segundos,centésimos). Abaixo dele, quantos segundos simulados passam a cada segundo real; o cálculo costuma ser mais lento que o tempo real. Ele volta a zero ao reiniciar o ar ou trocar de cenário.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
     <button id="btFecharAjuda">Fechar</button>
@@ -75,6 +77,7 @@
 </div>
 
 <script src="../../comum/plataforma.js"></script>
+<script src="../../comum/cronometro.js"></script>
 <script src="js/lbm.js"></script>
 <script src="js/cena.js"></script>
 <script src="js/motor.js"></script>

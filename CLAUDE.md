@@ -9,10 +9,12 @@ Aplicativo de computador que reúne vários simuladores físicos interativos. Fe
   - `simuladores/catalogo.js`: lista de simuladores que a tela inicial mostra.
   - `simuladores/<pasta>/`: um simulador por pasta (por exemplo `simuladores/simulador-de-ar/`).
   - `comum/plataforma.js` e `comum/plataforma.css`: funções compartilhadas para salvar arquivos e pedir valores à pessoa.
+  - `comum/cronometro.js` e `comum/cronometro.css`: cronômetro padrão do tempo simulado, no canto superior direito da área da simulação.
 - `src-tauri/`: projeto Rust do Tauri (`tauri.conf.json`, `src/lib.rs` com os comandos, ícones).
 
 Cada simulador tem:
 - `index.html` e `estilo.css`, com um link "Início" de volta para `../../index.html`.
+- O cronômetro padrão: carregue `../../comum/cronometro.css` e `../../comum/cronometro.js`, crie `new Cronometro(areaDaSimulacao)` (o contêiner precisa de `position: relative`) e chame `atualizar(tempoSimuladoEmSegundos, rodando)` a cada quadro. Ele mostra o tempo físico simulado (mm:ss,cc), a razão tempo simulado / tempo real e "Pausado"; recomeça sozinho quando o tempo volta para trás.
 - `js/`: código carregado por tags `<script>` comuns (sem módulos ES, sem bundler).
 - `capa.png`: imagem do cartão na tela inicial (proporção 16:7).
 - `LEIAME.md`: modelo físico, método numérico, unidades, validação, limitações e referências.
