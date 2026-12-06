@@ -20,14 +20,18 @@ Com ele dá para:
 | `index.html`, `estilo.css` | página e estilo |
 | `js/lbm.js` | núcleo numérico: D2Q9 com colisão TRT, LES de Smagorinsky, temperatura em D2Q5, empuxo e contornos |
 | `js/cena.js` | elementos da cena em metros, conversão de unidades e rasterização na grade |
+| `js/motor.js` | motor de cálculo: guarda o estado do LBM, avança os passos e devolve os campos à interface |
+| `js/trabalhador.js` | Web Worker que roda o motor fora da linha de execução da interface |
+| `js/execucao.js` | cria o Worker ou, se não for possível, roda o motor na própria página |
 | `js/cenarios.js` | cenários prontos |
 | `js/carros.js` | habitáculos de carros reais em corte (geometria a partir das medidas publicadas) |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
-| `js/app.js` | interface: ferramentas, painel, laço de simulação |
+| `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
 | `capa.png` | imagem do cartão na tela inicial |
 | `validacao/benchmark.js` | teste de validação (Schäfer e Turek, 1996), roda com Node.js |
+| `validacao/motor.js` | confere que o motor separado dá o mesmo resultado, bit a bit, que o cálculo direto |
 
 ## 1. Modelo físico
 
@@ -74,6 +78,14 @@ $$f_k(\mathbf x + \mathbf e_k\Delta t, t+\Delta t) = f_k(\mathbf x,t) + \Omega_k
 $$f_k^{eq} = w_k\,\rho\left[1 + \frac{\mathbf e_k\cdot\mathbf u}{c_s^2} + \frac{(\mathbf e_k\cdot\mathbf u)^2}{2c_s^4} - \frac{\mathbf u^2}{2c_s^2}\right],\qquad c_s^2 = \tfrac13 .$$
 
 A expansão de Chapman-Enskog mostra que os momentos $\rho = \sum f_k$ e $\rho\mathbf u = \sum f_k\mathbf e_k$ obedecem às equações de Navier-Stokes com pressão $p = c_s^2\rho$ e viscosidade $\nu = c_s^2(\tau - \tfrac12)\Delta t$. O erro de compressibilidade é de ordem $Ma^2$ (Krüger et al., 2017, cap. 4; Chen e Doolen, 1998).
+
+**Armazenamento em 32 bits.** As populações ficam em memória como números de ponto flutuante de 32 bits (cerca de 7 algarismos significativos). Como $f_k = w_k + O(Ma) + O(\rho - 1)$, guardar $f_k$ diretamente gastaria quase toda a mantissa com a parte constante $w_k$, e o que interessa, o desvio causado pelo escoamento, ficaria com erro de arredondamento proporcional a $w_k$. Por isso o simulador guarda só o desvio em relação ao equilíbrio do ar parado ($\rho_0 = 1$, $\mathbf u = 0$):
+
+$$\tilde f_k = f_k - w_k,\qquad \rho = 1 + \sum_k \tilde f_k,\qquad \rho\mathbf u = \sum_k \tilde f_k\,\mathbf e_k ,$$
+
+$$\tilde f_k^{eq} = w_k\left[(\rho - 1) + \rho\left(\frac{\mathbf e_k\cdot\mathbf u}{c_s^2} + \frac{(\mathbf e_k\cdot\mathbf u)^2}{2c_s^4} - \frac{\mathbf u^2}{2c_s^2}\right)\right].$$
+
+A colisão só usa diferenças $f_k - f_k^{eq}$, que não mudam, e as contas de cada passo são feitas em 64 bits; o arredondamento acontece apenas ao guardar o resultado. O erro passa a ser relativo ao próprio desvio, sem custo de memória nem de desempenho (Skordos, 1993; Lehmann et al., 2022). No caso de validação da seção 4, comparado com o mesmo cálculo guardado em 64 bits, o erro relativo do campo de velocidade após 2 s caiu de $2{,}8\times10^{-6}$ para $3{,}6\times10^{-7}$, e o de $\rho - 1$ (pressão relativa) de $8{,}2\times10^{-6}$ para $7{,}5\times10^{-7}$. Com velocidade de rede quatro vezes menor, situação em que o desvio é menor e o arredondamento pesa mais, os erros caíram de $3{,}7\times10^{-5}$ para $2{,}3\times10^{-7}$ (velocidade) e de $4{,}8\times10^{-4}$ para $1{,}2\times10^{-5}$ ($\rho - 1$).
 
 ### 2.2 Colisão TRT
 
@@ -130,7 +142,19 @@ A força sobre cada obstáculo é calculada pela troca de quantidade de moviment
 
 $$\mathbf F = \sum_{\text{links}} 2 f_{\bar k}\,\mathbf e_{\bar k} .$$
 
+Como as populações estão guardadas como desvio, a soma usa $f_{\bar k} = \tilde f_{\bar k} + w_{\bar k}$, em 64 bits.
+
 O resultado é dado por metro de profundidade (N/m). Os coeficientes são $C_D = 2F_x/(\rho U^2 L)$ e $C_L = 2F_y/(\rho U^2 L)$. Para um obstáculo selecionado, $L$ é a sua altura projetada; para o total, é o comprimento característico do painel.
+
+### 2.7 Organização do cálculo
+
+O estado completo do LBM (populações $f_k$ e $h_k$, cerca de 28 números por célula em 32 bits) fica num motor de cálculo (`js/motor.js`) que roda num Web Worker, isto é, numa linha de execução separada da interface. A interface só rasteriza a cena na grade, envia ao motor a grade e os parâmetros de rede e pede lotes de passos. A cada lote, o motor devolve um retrato dos campos macroscópicos ($\rho$, $u$, $v$, $T$) e as forças acumuladas por elemento; os vetores do retrato são transferidos sem cópia e reaproveitados no lote seguinte. Desenho, sondas, média no tempo, partículas e o controle automático do passo de tempo usam esse retrato.
+
+- No modo automático, cada lote dura até 14 ms de cálculo, e o próximo é pedido assim que o anterior chega. A interface desenha a 60 quadros por segundo com o retrato mais recente, mesmo quando um lote demora mais que um quadro. Com passos fixos por quadro, um lote é pedido a cada quadro.
+- As operações sobre o estado são as mesmas e na mesma ordem que antes da separação, então o resultado numérico não muda: `validacao/motor.js` roda todos os cenários prontos pelos dois caminhos, incluindo uma reescala de velocidade no meio, e compara os campos bit a bit.
+- Se o Worker não puder ser criado (por exemplo, com a página aberta direto do disco por `file://`), o mesmo motor roda na linha da interface, como antes. O painel Grandezas mostra qual dos dois modos está em uso.
+
+Próximo passo previsto: dividir a grade em faixas horizontais, uma por Worker. A colisão é local e a propagação só lê vizinhos imediatos, então cada faixa precisa, a cada passo, apenas da linha de fronteira das faixas vizinhas, e o ganho tende a ser proporcional ao número de núcleos enquanto a largura de banda de memória não limita (Krüger et al., 2017, cap. 13). Para os Workers lerem a mesma memória sem cópia, isso exige `SharedArrayBuffer`, que só existe em páginas com isolamento de origem (cabeçalhos `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Embedder-Policy: require-corp`, configuráveis no Tauri 2 em `app.security.headers`). Com um único Worker isso não é necessário, então esses cabeçalhos ainda não foram ativados.
 
 ## 3. Unidades e escalas
 
@@ -178,6 +202,12 @@ node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8
 
 O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam cerca de 3 a 4 % acima, um desvio esperado para o bounce-back em escada, que representa a superfície curva com degraus de uma célula (Mei et al., 2002). Com 660 células na largura, o resultado é praticamente o mesmo ($C_{D,max} = 3{,}35$, $St = 0{,}298$).
 
+A separação entre interface e cálculo (seção 2.7) é conferida por um teste próprio, que deve dar resultado idêntico em todos os cenários:
+
+```
+node src/simuladores/simulador-de-ar/validacao/motor.js
+```
+
 ## 5. Limitações
 
 1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte de um carro ignora o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
@@ -187,7 +217,7 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
 7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
-8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
+8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum. Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
 
 ## 6. Cenários de carros
 
@@ -258,11 +288,13 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - iSeeCars. 2024 Toyota Corolla dimensions. https://www.iseecars.com/car/2024-toyota-corolla-dimensions (acesso em 6 dez. 2026).
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
+- Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
 - SAE International (2009). *J1100: Motor Vehicle Dimensions*. Warrendale: SAE.
 - Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
+- Skordos, P. A. (1993). Initial and boundary conditions for the lattice Boltzmann method. *Physical Review E*, 48(6), 4823-4842.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
 - Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
