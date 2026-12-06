@@ -16,7 +16,8 @@
     vista: { s: 1, ox: 0, oy: 0 }, historico: [], ultimoHist: 0,
     desenho: null, arrasto: null, poligono: null,
     buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
-    forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: []
+    forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: [],
+    regua: true, gradeRef: false, modoTamanho: 'manter'
   };
 
   var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
@@ -89,9 +90,10 @@
     rastro.width = tela.width; rastro.height = tela.height;
   }
   function enquadrar() {
-    var W = tela.width, H = tela.height, m = 20 * dpr;
-    var s = Math.min((W - 2 * m) / E.cfg.largura, (H - 2 * m) / E.cfg.altura);
-    E.vista.s = s; E.vista.ox = (W - E.cfg.largura * s) / 2; E.vista.oy = (H - E.cfg.altura * s) / 2;
+    var W = tela.width, H = tela.height, M = Dominio.MARGEM;
+    var mE = M.esq * dpr, mT = M.topo * dpr, mD = M.dir * dpr, mB = M.base * dpr; // espaço para as réguas em metros
+    var s = Math.min((W - mE - mD) / E.cfg.largura, (H - mT - mB) / E.cfg.altura);
+    E.vista.s = s; E.vista.ox = mE + (W - mE - mD - E.cfg.largura * s) / 2; E.vista.oy = mT + (H - mT - mB - E.cfg.altura * s) / 2;
     rctx.clearRect(0, 0, rastro.width, rastro.height);
   }
   function paraTela(x, y) { return [E.vista.ox + x * E.vista.s, E.vista.oy + y * E.vista.s]; }
@@ -251,6 +253,7 @@
     }
     desenharElementos();
     desenharPrevia();
+    if (E.regua || E.gradeRef) Dominio.desenharRegua(ctx, { W: tela.width, H: tela.height, s: E.vista.s, ox: E.vista.ox, oy: E.vista.oy, largura: E.cfg.largura, altura: E.cfg.altura, dpr: dpr, grade: E.gradeRef, semRegua: !E.regua });
     atualizarBarra(inf, paleta);
     if (E.cfg.tunel) desenharCd();
   }
@@ -543,6 +546,7 @@
   window.addEventListener('mousemove', function (ev) {
     var p = posMouse(ev), w = paraMundo(p[0], p[1]), A = E.arrasto;
     if (E.poligono) E.poligono.mouse = w;
+    if (ev.target === tela) mostrarCursor(w);
     if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
     if (A && A.seta) { // direção pelo ângulo e velocidade pelo comprimento da seta; Ctrl muda só a direção
       var e = E.elementos[E.sel], m = meioTela(e), dxp = p[0] - m[0], dyp = p[1] - m[1], ang = Math.atan2(-dyp, dxp) * 180 / Math.PI;
@@ -948,15 +952,9 @@
   }
 
   function montarPainelFluido() {
+    montarPainelDominio();
     var box = $('propFluido'), c = E.cfg; box.innerHTML = '';
     function aplicar(f, reiniciar) { return function (v) { f(v); reconstruir(reiniciar); montarPainelVisual(); }; }
-    box.appendChild(campoNum('Largura do domínio', c.largura, 0.1, 200, 0.1, 'm', aplicar(function (v) { c.largura = Math.max(0.05, v); }, true)));
-    box.appendChild(campoNum('Altura do domínio', c.altura, 0.1, 200, 0.1, 'm', aplicar(function (v) { c.altura = Math.max(0.05, v); }, true)));
-    var res = el('select', {});
-    [160, 240, 320, 400, 480, 600].forEach(function (n) { var o = el('option', { value: n, texto: n + ' células na largura' }); if (n === c.nx) o.selected = true; res.appendChild(o); });
-    if ([160, 240, 320, 400, 480, 600].indexOf(c.nx) < 0) { var o2 = el('option', { value: c.nx, texto: c.nx + ' células na largura' }); o2.selected = true; res.appendChild(o2); }
-    res.addEventListener('change', function () { guardarHistorico(true); c.nx = +res.value; reconstruir(true); montarPainel(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Resolução (mais células: mais detalhe, mais lento)' })]), res]));
     box.appendChild(el('div', { class: 'nota', texto: 'As bordas do domínio são paredes. Para o ar sair, desenhe uma Abertura.' }));
     var nu = campoNum('Viscosidade cinemática ν', c.nu, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.nu = Math.max(1e-7, v); }), { dec: 7 });
     nu._rg.style.display = 'none'; box.appendChild(nu);
@@ -982,6 +980,54 @@
     les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
     box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Modelo de turbulência LES (Smagorinsky)' }), les])]));
     box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; E.sol.cs = v; }, { dec: 2, semNumero: true }));
+  }
+
+  // ---------------- domínio e escala ----------------
+  function mostrarCursor(w) {
+    var c = E.cfg, dentro = w[0] >= 0 && w[1] >= 0 && w[0] <= c.largura && w[1] <= c.altura;
+    $('coords').textContent = 'Domínio ' + fmt(c.largura, 2) + ' × ' + fmt(c.altura, 2) + ' m' +
+      (dentro ? '   ·   x = ' + fmt(w[0], 2) + ' m, z = ' + fmt(c.altura - w[1], 2) + ' m' : '');
+  }
+  function montarPainelDominio() {
+    var box = $('propDominio'), c = E.cfg; box.innerHTML = '';
+    var iL = el('input', { type: 'number', min: 0.05, max: 1000, step: 'any', value: +c.largura.toPrecision(6) });
+    var iH = el('input', { type: 'number', min: 0.05, max: 1000, step: 'any', value: +c.altura.toPrecision(6) });
+    var escalar = E.modoTamanho === 'escalar';
+    iH.disabled = escalar;
+    function aplicar() {
+      var L = parseFloat(String(iL.value).replace(',', '.')), H = parseFloat(String(iH.value).replace(',', '.'));
+      if (!(L > 0) || !(H > 0)) { montarPainelDominio(); return; }
+      L = Math.max(0.05, Math.min(1000, L)); H = Math.max(0.05, Math.min(1000, H));
+      if (Math.abs(L - c.largura) < 1e-9 && (escalar || Math.abs(H - c.altura) < 1e-9)) return;
+      guardarHistorico(true);
+      var fora = Dominio.redimensionar(c, E.elementos, L, H, E.modoTamanho);
+      E.sondaHist = {}; reconstruir(true); montarPainel(); montarPainelFluido(); montarPainelVisual();
+      if (fora) avisar(fora + (fora > 1 ? ' elementos ficaram' : ' elemento ficou') + ' fora do domínio. Use Desfazer (Ctrl+Z) para voltar.', true);
+    }
+    iL.addEventListener('change', aplicar); iH.addEventListener('change', aplicar);
+    if (escalar) iL.addEventListener('input', function () { var L = parseFloat(iL.value); if (L > 0) iH.value = +(c.altura * L / c.largura).toPrecision(6); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Largura (x)' }), el('b', { texto: fmt(c.largura, 2) + ' m' })]), el('div', { class: 'linha' }, [iL, el('span', { class: 'nota', texto: 'm' })])]));
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Altura (z)' }), el('b', { texto: fmt(c.altura, 2) + ' m' })]), el('div', { class: 'linha' }, [iH, el('span', { class: 'nota', texto: escalar ? 'm (segue a proporção)' : 'm' })])]));
+    box.appendChild(el('div', { class: 'nota', texto: 'Ao mudar o tamanho:' }));
+    box.appendChild(chips([['manter', 'Manter os objetos'], ['escalar', 'Escalar tudo junto']], E.modoTamanho, function (v) { E.modoTamanho = v; montarPainelDominio(); }));
+    box.appendChild(el('div', { class: 'nota', texto: escalar
+      ? 'A cena inteira cresce ou diminui na mesma proporção. Velocidades e fluido não mudam, então o Reynolds (Re = UL/ν) muda junto com o tamanho.'
+      : 'Os objetos mantêm tamanho e ficam presos ao chão e à parede da esquerda. Saídas de ar e aberturas encostadas na borda direita ou no teto acompanham essa borda; as que vão de uma borda à outra são esticadas.' }));
+    var res = el('select', {});
+    [160, 240, 320, 400, 480, 600].forEach(function (n) { var o = el('option', { value: n, texto: n + ' células na largura' }); if (n === c.nx) o.selected = true; res.appendChild(o); });
+    if ([160, 240, 320, 400, 480, 600].indexOf(c.nx) < 0) { var o2 = el('option', { value: c.nx, texto: c.nx + ' células na largura' }); o2.selected = true; res.appendChild(o2); }
+    res.addEventListener('change', function () { guardarHistorico(true); c.nx = +res.value; reconstruir(true); montarPainel(); montarPainelDominio(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Resolução (mais células: mais detalhe, mais lento)' })]), res]));
+    var esc = E.esc;
+    box.appendChild(el('div', { class: 'nota', texto: 'Grade ' + esc.nx + ' × ' + esc.ny + ' células; cada célula tem Δx = ' + (esc.dx < 0.1 ? fmt(esc.dx * 1000, 1) + ' mm' : fmt(esc.dx, 3) + ' m') + '. Detalhes menores que cerca de 2Δx não são resolvidos.' }));
+    function cb(rot, chave) {
+      var i = el('input', { type: 'checkbox' }); i.checked = !!E[chave];
+      i.addEventListener('change', function () { E[chave] = i.checked; });
+      return el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), i])]);
+    }
+    box.appendChild(cb('Régua em metros nas bordas', 'regua'));
+    box.appendChild(cb('Linhas de referência sobre o domínio', 'gradeRef'));
+    mostrarCursor([-1, -1]);
   }
 
   function atualizarGrandezas() {

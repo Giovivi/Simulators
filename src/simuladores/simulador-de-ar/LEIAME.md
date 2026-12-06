@@ -7,6 +7,7 @@ Com ele dá para:
 - desenhar saídas de ar em qualquer lugar e direção, com velocidade, temperatura, formato (jato ou difuso), perfil, rajadas e turbulência próprios;
 - desenhar aberturas por onde o ar sai, paredes, vãos de porta e janela, círculos, retângulos giráveis e arredondados, polígonos e formas à mão livre;
 - abrir e fechar portas, janelas e saídas de ar;
+- ajustar a largura e a altura do domínio em metros, mantendo os objetos ou escalando a cena inteira, com réguas em metros nas bordas da visualização e a posição do cursor;
 - importar a imagem de uma planta, que fica de fundo com o mapa de cores por cima;
 - importar a silhueta de um veículo e medir os coeficientes de arrasto e de sustentação em túnel de vento;
 - ver velocidade, pressão, vorticidade e temperatura, com partículas, linhas de corrente, vetores e média no tempo;
@@ -21,6 +22,7 @@ Com ele dá para:
 | `js/cena.js` | elementos da cena em metros, conversão de unidades e rasterização na grade |
 | `js/cenarios.js` | cenários prontos |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
+| `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
 | `js/app.js` | interface: ferramentas, painel, laço de simulação |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
 | `capa.png` | imagem do cartão na tela inicial |
@@ -119,6 +121,13 @@ $$\Delta t = \frac{\Delta x\,u_{rede}}{U_{max}},\qquad \nu_{rede} = \nu\frac{\De
 
 O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum ponto (velocidade de rede acima de 0,17), por exemplo em vãos estreitos ou em quinas.
 
+**Tamanho do domínio.** A largura $L_x$ e a altura $L_y$ são definidas em metros no painel Tamanho do domínio e escala. Como $N_x$ fica fixo, mudar a largura muda $\Delta x$: um domínio maior com a mesma resolução tem células maiores, e detalhes menores que cerca de $2\Delta x$ deixam de ser resolvidos. Há dois modos:
+
+- *Manter os objetos*: os objetos conservam tamanho e posição em relação ao canto inferior esquerdo (chão e parede da esquerda). Elementos encostados na borda direita ou no teto acompanham essa borda, e os que vão de uma borda à oposta são esticados.
+- *Escalar tudo junto*: todas as coordenadas e dimensões, inclusive o comprimento característico $L$, são multiplicadas pelo mesmo fator $k$, mantendo a proporção. Velocidades e propriedades do fluido não mudam, então $Re = UL/\nu$ também é multiplicado por $k$: a cena escalada é geometricamente semelhante à original, mas não dinamicamente semelhante (Fox, McDonald e Pritchard, 2011, cap. 7).
+
+As réguas usam $x$ da esquerda para a direita e a altura $z$ medida a partir da borda de baixo ($z = L_y - y$, pois internamente $y$ cresce para baixo).
+
 Conversões usadas na tela e no CSV:
 
 | Grandeza | Conversão |
@@ -161,6 +170,7 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 ## 6. Referências
 
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
+- Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
