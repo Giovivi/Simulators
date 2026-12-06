@@ -481,10 +481,7 @@
             ctx.fillText(fmt(e.vel, 1) + ' m/s' + (e.temp != null ? '  ' + fmt(e.temp, 0) + ' °C' : ''), m[0] + 8 * dpr, m[1] + 16 * dpr);
           }
         }
-      } else if (e.tipo === 'roda') {
-      box.appendChild(el('div', { class: 'nota', texto: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.' }));
-      box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
-    } else if (e.tipo === 'sonda') {
+      } else if (e.tipo === 'sonda') {
         var p = paraTela(e.x, e.y);
         ctx.strokeStyle = sel ? '#fff' : '#ffe08a'; ctx.lineWidth = 2 * dpr;
         ctx.beginPath(); ctx.arc(p[0], p[1], 6 * dpr, 0, 7); ctx.moveTo(p[0] - 11 * dpr, p[1]); ctx.lineTo(p[0] + 11 * dpr, p[1]); ctx.moveTo(p[0], p[1] - 11 * dpr); ctx.lineTo(p[0], p[1] + 11 * dpr); ctx.stroke();
@@ -833,58 +830,103 @@
     (filhos || []).forEach(function (f) { if (f) n.appendChild(f); });
     return n;
   }
-  // campo numérico com controle deslizante; aplicar(valor) é chamado ao mudar
+  // rótulo com dica: o texto ganha sublinhado pontilhado e a explicação aparece ao parar o mouse
+  function rotulo(texto, dica) {
+    var s = el('span', { texto: texto });
+    if (dica) { s.className = 'com-dica'; Dica.definir(s, dica); }
+    return s;
+  }
+  // campo numérico com controle deslizante; aplicar(valor) é chamado ao mudar.
+  // opc: dec (casas decimais), dica (explicação), semNumero (só o controle deslizante), semBarra (só a caixa de número)
   function campoNum(rot, valor, min, max, passo, unid, aplicar, opc) {
     opc = opc || {};
-    var saida = el('b', { texto: fmt(valor, opc.dec != null ? opc.dec : 2) + ' ' + unid });
+    var dec = opc.dec != null ? opc.dec : 2;
+    var saida = el('b', { texto: fmt(valor, dec) + (unid ? ' ' + unid : '') });
     var num = el('input', { type: 'number', step: passo, value: valor });
     var rg = el('input', { type: 'range', min: min, max: max, step: passo, value: Math.max(min, Math.min(max, valor)) });
     function mudou(v) {
       v = parseFloat(String(v).replace(',', '.')); if (!isFinite(v)) return;
-      guardarHistorico(); aplicar(v); saida.textContent = fmt(v, opc.dec != null ? opc.dec : 2) + ' ' + unid;
+      guardarHistorico(); aplicar(v); saida.textContent = fmt(v, dec) + (unid ? ' ' + unid : '');
     }
     rg.addEventListener('input', function () { num.value = rg.value; mudou(rg.value); });
     num.addEventListener('change', function () { rg.value = num.value; mudou(num.value); });
-    var c = el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), saida]), el('div', { class: 'linha' }, [rg]), opc.semNumero ? null : el('div', { class: 'linha' }, [num, el('span', { class: 'nota', texto: unid })])]);
+    var cab = el('label', {}, [rotulo(rot, opc.dica)]);
+    if (opc.semNumero) cab.appendChild(saida);
+    else cab.appendChild(el('span', { class: 'valor' }, [num, el('span', { class: 'unid', texto: unid })]));
+    var c = el('div', { class: 'campo' }, [cab, opc.semBarra ? null : el('div', { class: 'linha' }, [rg])]);
     c._rg = rg; c._num = num; c._saida = saida;
     return c;
   }
+  // caixa de marcar com rótulo e dica; aoMudar(marcado) é chamado ao mudar
+  function campoCaixa(rot, marcado, aoMudar, dica) {
+    var i = el('input', { type: 'checkbox' }); i.checked = !!marcado;
+    i.addEventListener('change', function () { aoMudar(i.checked); });
+    var c = el('div', { class: 'campo' }, [el('label', {}, [rotulo(rot, dica), i])]);
+    c._cb = i;
+    return c;
+  }
+  // botões de escolha; cada opção é [valor, texto, dica opcional]
   function chips(opcoes, atual, aplicar) {
     var box = el('div', { class: 'chips' });
     opcoes.forEach(function (o) {
       var b = el('button', { texto: o[1], class: o[0] === atual ? 'ativo' : '' });
+      if (o[2]) Dica.definir(b, o[2]);
       b.addEventListener('click', function () { aplicar(o[0]); Array.prototype.forEach.call(box.children, function (x) { x.className = ''; }); b.className = 'ativo'; });
       box.appendChild(b);
     });
     return box;
   }
+  // subtítulo dentro de uma seção, com dica opcional
+  function subtitulo(texto, dica) { return el('div', { class: 'subtitulo' }, [rotulo(texto, dica)]); }
+  // grupo recolhível dentro de uma seção
+  function grupo(titulo, aberto, dica) {
+    var d = el('details', { class: 'interno' }, [el('summary', {}, [rotulo(titulo, dica)])]);
+    if (aberto) d.open = true;
+    return d;
+  }
+  var DICA_TIPO = {
+    fonte: 'Impõe a velocidade do ar ao longo do traço. Encostada numa parede, funciona como insuflamento; no meio do ar, como um ventilador fino que empurra o ar de um lado para o outro.\nNa tela: arraste a ponta da seta para mudar direção e velocidade, e os quadrados das pontas para mudar o tamanho. Teclado: [ e ] giram 5°; + e - mudam 0,5 m/s.',
+    abertura: 'Fronteira à pressão ambiente: o ar entra ou sai livremente, conforme o escoamento. As bordas do domínio são paredes; sem uma abertura, o ar não tem por onde sair.',
+    parede: 'Sólido em que o ar não escorrega (condição de não deslizamento). As pontas se encaixam nas de outras paredes.',
+    vao: 'Abre passagem numa parede, como uma porta ou uma janela.',
+    circulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
+    retangulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
+    poligono: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
+    pincel: 'Obstáculo sólido desenhado à mão livre.',
+    mascara: 'Imagem convertida em sólido: os pixels escuros viram parede.',
+    roda: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.',
+    sonda: 'Mede o escoamento neste ponto ao longo do tempo. Arraste para mover; o gráfico aparece na seção Sonda.'
+  };
   function campoTemp(e) {
-    var ativo = e.temp != null, box = el('div', { class: 'campo' });
-    var cb = el('input', { type: 'checkbox' }); cb.checked = ativo;
-    var rot = e.tipo === 'fonte' ? 'Temperatura própria (senão, ambiente)' : 'Temperatura fixa (senão, isolado)';
-    box.appendChild(el('label', {}, [el('span', { texto: rot }), cb]));
-    var c = campoNum('Temperatura', ativo ? e.temp : E.cfg.T0, -20, 120, 0.5, '°C', function (v) { e.temp = v; reconstruir(); }, { dec: 1 });
-    c.style.display = ativo ? '' : 'none'; box.appendChild(c);
-    cb.addEventListener('change', function () { guardarHistorico(true); e.temp = cb.checked ? E.cfg.T0 : null; if (cb.checked && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); } reconstruir(); montarPainel(); });
+    var ativo = e.temp != null, box = el('div', {});
+    var fonte = e.tipo === 'fonte';
+    box.appendChild(campoCaixa(fonte ? 'Temperatura própria' : 'Temperatura fixa', ativo, function (v) {
+      guardarHistorico(true); e.temp = v ? E.cfg.T0 : null;
+      if (v && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); }
+      reconstruir(); montarPainel();
+    }, fonte
+      ? 'Ligada: o ar sai na temperatura escolhida. Desligada: sai na temperatura do ambiente. Ligar também liga a simulação de temperatura.'
+      : 'Ligada: a superfície fica na temperatura escolhida e troca calor com o ar. Desligada: a superfície é isolada, sem fluxo de calor. Ligar também liga a simulação de temperatura.'));
+    if (ativo) box.appendChild(campoNum('Temperatura', e.temp, -20, 120, 0.5, '°C', function (v) { e.temp = v; reconstruir(); }, { dec: 1 }));
     return box;
   }
   var refSel = {};
   function montarPainel() {
     var box = $('propElemento'); box.innerHTML = ''; refSel = {};
     var e = E.elementos[E.sel];
-    if (!e) { box.appendChild(el('div', { class: 'nota', texto: 'Nenhum elemento selecionado. Use as ferramentas à esquerda para desenhar e Selecionar para editar.' })); montarSonda(); return; }
+    if (!e) { box.appendChild(el('div', { class: 'nota', texto: 'Nada selecionado. Desenhe com as ferramentas à esquerda; use Selecionar para editar.' })); montarSonda(); return; }
     var r = function () { reconstruir(); };
-    box.appendChild(el('div', { class: 'linha' }, [el('b', { texto: NOMES[e.tipo] + (e.nome ? ': ' + e.nome : '') })]));
+    var cab = el('div', { class: 'linha cabecalho' }, [el('b', {}, [rotulo(NOMES[e.tipo] + (e.nome ? ': ' + e.nome : ''), DICA_TIPO[e.tipo])])]);
     if (e.tipo === 'fonte' || e.tipo === 'abertura' || e.tipo === 'vao') {
-      box.appendChild(el('div', { class: 'linha', style: 'margin:6px 0' }, [el('button', { texto: e.fechada ? 'Fechada: clique para abrir' : 'Aberta: clique para fechar', class: e.fechada ? '' : 'ativo',
-        onclick: function () { guardarHistorico(true); e.fechada = !e.fechada; r(); montarPainel(); } })]));
-      box.appendChild(el('div', { class: 'nota', texto: 'Dica: clicar de novo no item já selecionado também abre e fecha.' }));
+      cab.appendChild(el('button', { texto: e.fechada ? 'Fechada' : 'Aberta', class: 'alternar' + (e.fechada ? '' : ' ativo'),
+        'data-dica': 'Abre ou fecha sem apagar. Clicar de novo no item já selecionado faz o mesmo.',
+        onclick: function () { guardarHistorico(true); e.fechada = !e.fechada; r(); montarPainel(); } }));
     }
+    box.appendChild(cab);
     if (e.tipo === 'fonte') montarPainelFonte(box, e, r);
-    if (e.tipo === 'abertura') {
-      box.appendChild(el('div', { class: 'nota', texto: 'Na abertura a pressão é a ambiente e o ar entra ou sai livremente conforme o escoamento.' }));
-    } else if (e.tipo === 'parede' || e.tipo === 'vao') {
-      box.appendChild(campoNum(e.tipo === 'vao' ? 'Largura do corte' : 'Espessura', e.esp, E.esc.dx, Math.max(0.5, E.cfg.largura * 0.05), E.esc.dx / 4, 'm', function (v) { e.esp = v; r(); }, { dec: 3 }));
+    if (e.tipo === 'parede' || e.tipo === 'vao') {
+      box.appendChild(campoNum(e.tipo === 'vao' ? 'Largura do corte' : 'Espessura', e.esp, E.esc.dx, Math.max(0.5, E.cfg.largura * 0.05), E.esc.dx / 4, 'm', function (v) { e.esp = v; r(); },
+        { dec: 3, dica: e.tipo === 'vao' ? 'Espessura da faixa aberta na parede.' : 'Espessura da parede. Paredes mais finas que cerca de uma célula podem deixar o ar vazar.' }));
       if (e.tipo === 'parede') box.appendChild(campoTemp(e));
     } else if (e.tipo === 'circulo') {
       box.appendChild(campoNum('Raio', e.r, E.esc.dx, E.cfg.altura / 2, E.esc.dx / 4, 'm', function (v) { e.r = v; r(); }, { dec: 3 }));
@@ -892,48 +934,55 @@
     } else if (e.tipo === 'retangulo') {
       box.appendChild(campoNum('Largura', e.w, E.esc.dx, E.cfg.largura, E.esc.dx / 4, 'm', function (v) { e.w = v; r(); }, { dec: 3 }));
       box.appendChild(campoNum('Altura', e.h, E.esc.dx, E.cfg.altura, E.esc.dx / 4, 'm', function (v) { e.h = v; r(); }, { dec: 3 }));
-      box.appendChild(campoNum('Rotação', e.rot, -180, 180, 1, '°', function (v) { e.rot = v; r(); }, { dec: 0 }));
-      box.appendChild(campoNum('Raio dos cantos', e.raioCanto || 0, 0, Math.min(e.w, e.h) / 2, E.esc.dx / 4, 'm', function (v) { e.raioCanto = v; r(); }, { dec: 3 }));
+      box.appendChild(campoNum('Rotação', e.rot, -180, 180, 1, '°', function (v) { e.rot = v; r(); }, { dec: 0, dica: 'Ângulo no sentido anti-horário.' }));
+      box.appendChild(campoNum('Raio dos cantos', e.raioCanto || 0, 0, Math.min(e.w, e.h) / 2, E.esc.dx / 4, 'm', function (v) { e.raioCanto = v; r(); }, { dec: 3, dica: 'Arredonda os cantos. Zero deixa cantos vivos.' }));
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'pincel') {
-      box.appendChild(campoNum('Espessura do traço (raio)', e.raio, E.esc.dx * 0.6, E.cfg.largura * 0.05, E.esc.dx / 4, 'm', function (v) { e.raio = v; r(); }, { dec: 3 }));
+      box.appendChild(campoNum('Espessura', e.raio, E.esc.dx * 0.6, E.cfg.largura * 0.05, E.esc.dx / 4, 'm', function (v) { e.raio = v; r(); }, { dec: 3, dica: 'Raio do traço, isto é, metade da espessura do sólido desenhado.' }));
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'poligono') {
-      var cbi = el('input', { type: 'checkbox' }); cbi.checked = !!e.inverter;
-      cbi.addEventListener('change', function () { guardarHistorico(true); e.inverter = cbi.checked; r(); });
-      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Sólido do lado de fora (contorno de cabine)' }), cbi])]));
+      box.appendChild(campoCaixa('Sólido do lado de fora', e.inverter, function (v) { guardarHistorico(true); e.inverter = v; r(); },
+        'O interior do polígono fica com ar e o exterior vira sólido, como o contorno de uma cabine.'));
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'mascara') {
-      box.appendChild(campoNum('Largura real da imagem', e.mw * e.esc, 0.5, 100, 0.1, 'm', function (v) { e.esc = v / e.mw; r(); }, { dec: 2 }));
+      box.appendChild(campoNum('Largura real', e.mw * e.esc, 0.5, 100, 0.1, 'm', function (v) { e.esc = v / e.mw; r(); }, { dec: 2, dica: 'Largura da imagem em metros; define a escala da planta ou da silhueta.' }));
       if (e._lum) {
-        box.appendChild(campoNum('Limiar de cinza (abaixo vira parede)', e.limiar, 10, 245, 1, '', function (v) { e.limiar = v; limiarizar(e); r(); }, { dec: 0 }));
-        box.appendChild(campoNum('Espessura mínima de parede (ignora traços finos)', e.espMin || 0, 0, 0.6, 0.01, 'm', function (v) { e.espMin = v; limiarizar(e); r(); }, { dec: 2 }));
-        var cbp = el('input', { type: 'checkbox' }); cbp.checked = !!e.preencher;
-        cbp.addEventListener('change', function () { e.preencher = cbp.checked; limiarizar(e); r(); });
-        box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Preencher interior (silhuetas só com contorno)' }), cbp])]));
-        var cbm = el('input', { type: 'checkbox' }); cbm.checked = !!e.inverter;
-        cbm.addEventListener('change', function () { e.inverter = cbm.checked; limiarizar(e); r(); });
-        box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Inverter (paredes claras)' }), cbm])]));
+        var ajuste = grupo('Conversão da imagem', false, 'Como a imagem vira parede.');
+        ajuste.appendChild(campoNum('Limiar de cinza', e.limiar, 10, 245, 1, '', function (v) { e.limiar = v; limiarizar(e); r(); }, { dec: 0, dica: 'Pixels mais escuros que este valor (de 0, preto, a 255, branco) viram parede.' }));
+        ajuste.appendChild(campoNum('Espessura mínima', e.espMin || 0, 0, 0.6, 0.01, 'm', function (v) { e.espMin = v; limiarizar(e); r(); }, { dec: 2, dica: 'Traços mais finos que isto são ignorados, como textos, cotas e hachuras da planta.' }));
+        ajuste.appendChild(campoCaixa('Preencher interior', e.preencher, function (v) { e.preencher = v; limiarizar(e); r(); }, 'Torna sólido o que está dentro de contornos fechados. Use em silhuetas desenhadas só com a linha de fora.'));
+        ajuste.appendChild(campoCaixa('Inverter cores', e.inverter, function (v) { e.inverter = v; limiarizar(e); r(); }, 'Use quando as paredes são claras sobre fundo escuro.'));
+        box.appendChild(ajuste);
       }
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'roda') {
-      box.appendChild(el('div', { class: 'nota', texto: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.' }));
       box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
-    } else if (e.tipo === 'sonda') {
-      box.appendChild(el('div', { class: 'nota', texto: 'Arraste para mover. O gráfico aparece na seção Sonda.' }));
     }
     if (Cena.SOLIDOS[e.tipo]) {
-      var f = E.forcasMed[E.sel];
       box.appendChild(refSel.forca = el('div', { class: 'grandezas' }));
       atualizarForca();
     }
     box.appendChild(el('div', { class: 'linha', style: 'margin-top:8px' }, [
       el('button', { texto: 'Duplicar', onclick: function () { guardarHistorico(true); var c = clonar(E.elementos[E.sel]); mover(c, E.cfg.largura * 0.03, E.cfg.altura * 0.03); if (E.elementos[E.sel]._lum) Object.defineProperty(c, '_lum', { value: E.elementos[E.sel]._lum }); if (c.tipo === 'mascara') c.dados = E.elementos[E.sel].dados.slice(); E.elementos.push(c); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); } }),
-      el('button', { texto: 'Apagar', onclick: function () { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } })
+      el('button', { texto: 'Apagar', 'data-dica': 'Tecla Delete. Ctrl+Z desfaz.', onclick: function () { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } })
     ]));
     montarSonda();
   }
-  function definirCampo(c, v, dec, unid) { if (!c) return; c._rg.value = v; c._num.value = +v.toFixed(dec); c._saida.textContent = fmt(v, dec) + ' ' + unid; }
+  function definirCampo(c, v, dec, unid) { if (!c) return; c._rg.value = v; if (document.activeElement !== c._num) c._num.value = +v.toFixed(dec); c._saida.textContent = fmt(v, dec) + ' ' + unid; }
+  // rótulo com dica para tabelas montadas em HTML (grandezas)
+  function escHTML(t) { return String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+  function rotHTML(rot, dica) { return dica ? '<span class="com-dica" data-dica="' + escHTML(dica) + '">' + rot + '</span>' : '<span>' + rot + '</span>'; }
+  /* Tabela de duas colunas (rótulo e valor). linhas: [rótulo, dica, valor em HTML, alerta]. Se os rótulos são
+   * os mesmos da última vez, só os valores são trocados: os rótulos continuam no lugar e a dica aberta não some. */
+  function tabela(box, linhas, extra) {
+    var chave = linhas.map(function (l) { return l[0] + '|' + (l[1] || ''); }).join('\n');
+    if (box._chave !== chave) {
+      box.innerHTML = linhas.map(function (l) { return rotHTML(l[0], l[1]) + '<span class="v"></span>'; }).join('') + '<div class="extra" style="grid-column:1/3"></div>';
+      box._chave = chave; box._v = box.querySelectorAll('span.v'); box._extra = box.lastChild;
+    }
+    linhas.forEach(function (l, i) { var v = box._v[i], h = String(l[2]); if (v._h !== h) { v.innerHTML = h; v._h = h; } v.className = 'v' + (l[3] ? ' alerta' : ''); });
+    var x = extra || ''; if (box._extra._h !== x) { box._extra.innerHTML = x; box._extra._h = x; }
+  }
   function atualizarCamposSelecao() {
     var e = E.elementos[E.sel]; if (!e || e.tipo !== 'fonte' || !refSel.ang) return;
     e.ang = normAng(e.ang);
@@ -942,9 +991,11 @@
     refSel.descr.textContent = descreverDirecao(e.ang);
     if (refSel.dial) refSel.dial.atualizar();
     var q = vazaoSaida(e);
-    refSel.info.innerHTML = '<span>Inclinação em relação à perpendicular</span><span>' + fmt(Math.abs(g.incl), 0) + '°</span>' +
-      '<span>Componente perpendicular da velocidade</span><span>' + fmt(e.vel * Math.cos(g.incl * Math.PI / 180), 2) + ' m/s</span>' +
-      '<span>Vazão por metro de profundidade</span><span>' + fmt(q, 3) + ' m²/s</span><span></span><span>' + fmt(q * 3600, 0) + ' m³/h por metro</span>';
+    tabela(refSel.info, [
+      ['Inclinação', 'Ângulo entre a direção do ar e a perpendicular ao traço da saída.', fmt(Math.abs(g.incl), 0) + '°'],
+      ['Velocidade normal', 'Componente da velocidade perpendicular à saída, U cos φ, com φ a inclinação. É a parte que atravessa a saída.', fmt(e.vel * Math.cos(g.incl * Math.PI / 180), 2) + ' m/s'],
+      ['Vazão por metro', 'Vazão volumétrica que atravessa a saída por metro de profundidade, q = ∫ u·n ds (a simulação é 2D). Considera o perfil e o leque, sem rajadas nem turbulência. Multiplique pela profundidade real da saída para obter m³/s.', fmt(q, 3) + ' m²/s (' + fmt(q * 3600, 0) + ' m³/h por m)']
+    ]);
   }
   /* Mostrador de direção: círculo com a seta da saída e o traço da saída ao fundo. Clique ou arraste para apontar. */
   function mostradorDirecao(e) {
@@ -982,85 +1033,104 @@
   }
   function montarPainelFonte(box, e, r) {
     var mudouVel = function (v) { e.vel = Math.max(0, v); E.ultimaVel = e.vel; r(); atualizarCamposSelecao(); };
-    box.appendChild(refSel.vel = campoNum('Velocidade do ar na saída', e.vel, 0, 80, 0.1, 'm/s', mudouVel, { dec: 1 }));
-    box.appendChild(el('div', { class: 'nota', texto: 'Escala de Beaufort (OMM): brisa leve 1,6 a 3,3 m/s; brisa moderada 5,5 a 7,9 m/s; ventania 17,2 a 20,7 m/s.' }));
+    box.appendChild(refSel.vel = campoNum('Velocidade', e.vel, 0, 80, 0.1, 'm/s', mudouVel, { dec: 1,
+      dica: 'Velocidade do ar na saída. Com perfil parabólico, é a do centro; com perfil atmosférico, a da altura de referência.\nEscala de Beaufort (OMM): brisa leve 1,6 a 3,3 m/s; brisa moderada 5,5 a 7,9 m/s; ventania 17,2 a 20,7 m/s.' }));
 
-    box.appendChild(el('div', { class: 'subtitulo', texto: 'Direção e sentido' }));
+    box.appendChild(subtitulo('Direção', 'Para onde o ar sai. Não depende da inclinação do traço: a saída pode soprar inclinada.'));
     var grade = el('div', { class: 'rosa' });
-    [[135, '\u2196'], [90, '\u2191'], [45, '\u2197'], [180, '\u2190'], null, [0, '\u2192'], [-135, '\u2199'], [-90, '\u2193'], [-45, '\u2198']].forEach(function (d) {
+    [[135, '↖'], [90, '↑'], [45, '↗'], [180, '←'], null, [0, '→'], [-135, '↙'], [-90, '↓'], [-45, '↘']].forEach(function (d) {
       if (!d) { grade.appendChild(el('span')); return; }
-      grade.appendChild(el('button', { texto: d[1], title: d[0] + '°', onclick: function () { guardarHistorico(true); e.ang = d[0]; atualizarCamposSelecao(); } }));
+      grade.appendChild(el('button', { texto: d[1], 'aria-label': d[0] + '°', 'data-dica': d[0] + '°', onclick: function () { guardarHistorico(true); e.ang = d[0]; atualizarCamposSelecao(); } }));
     });
     refSel.dial = mostradorDirecao(e);
+    Dica.definir(refSel.dial, 'Clique ou arraste para apontar o ar. Shift prende em múltiplos de 15°. A linha tracejada é a perpendicular à saída.');
     box.appendChild(el('div', { class: 'linha direcao' }, [refSel.dial, grade]));
     box.appendChild(refSel.descr = el('div', { class: 'descricao' }));
     box.appendChild(el('div', { class: 'linha' }, [
-      el('button', { texto: 'Perpendicular à saída', title: 'Aponta o ar na perpendicular ao traço, do lado para onde ele já aponta', onclick: function () { guardarHistorico(true); e.ang = Math.round(geometriaSaida(e).normal); atualizarCamposSelecao(); } }),
-      el('button', { texto: 'Inverter sentido', title: 'Gira a direção em 180°', onclick: function () { guardarHistorico(true); e.ang = normAng(e.ang + 180); atualizarCamposSelecao(); } })
+      el('button', { texto: 'Perpendicular', 'data-dica': 'Aponta o ar na perpendicular ao traço, do lado para onde ele já aponta.', onclick: function () { guardarHistorico(true); e.ang = Math.round(geometriaSaida(e).normal); atualizarCamposSelecao(); } }),
+      el('button', { texto: 'Inverter', 'data-dica': 'Gira a direção em 180°.', onclick: function () { guardarHistorico(true); e.ang = normAng(e.ang + 180); atualizarCamposSelecao(); } })
     ]));
-    box.appendChild(refSel.ang = campoNum('Ângulo (0° = direita, 90° = para cima)', e.ang, -180, 180, 1, '°', function (v) { e.ang = v; atualizarCamposSelecao(); }, { dec: 0 }));
+    box.appendChild(refSel.ang = campoNum('Ângulo', e.ang, -180, 180, 1, '°', function (v) { e.ang = v; atualizarCamposSelecao(); },
+      { dec: 0, dica: 'Medido a partir da horizontal, no sentido anti-horário: 0° para a direita, 90° para cima, 180° para a esquerda e -90° para baixo.' }));
 
-    box.appendChild(el('div', { class: 'subtitulo', texto: 'Tamanho e vazão' }));
-    box.appendChild(refSel.comp = campoNum('Comprimento da saída', geometriaSaida(e).L, 1.5 * E.esc.dx, Math.max(E.cfg.largura, E.cfg.altura), E.esc.dx / 4, 'm', function (v) {
+    box.appendChild(subtitulo('Tamanho e vazão'));
+    box.appendChild(refSel.comp = campoNum('Comprimento', geometriaSaida(e).L, 1.5 * E.esc.dx, Math.max(E.cfg.largura, E.cfg.altura), E.esc.dx / 4, 'm', function (v) {
       var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2, k = Math.max(1.5 * E.esc.dx, v) / L / 2;
       var ux = (e.x2 - e.x1) * k, uy = (e.y2 - e.y1) * k; e.x1 = mx - ux; e.y1 = my - uy; e.x2 = mx + ux; e.y2 = my + uy; r(); atualizarCamposSelecao();
-    }, { dec: 2 }));
+    }, { dec: 2, dica: 'Tamanho do traço da saída no plano simulado. Em 2D, a saída é uma fenda que se estende na profundidade.' }));
     box.appendChild(refSel.info = el('div', { class: 'grandezas' }));
-    box.appendChild(el('div', { class: 'nota', texto: 'Simulação em 2D: a vazão vale para cada metro de profundidade fora do plano. Considera o perfil e o leque do difusor, sem rajadas nem turbulência.' }));
-
-    box.appendChild(el('div', { class: 'subtitulo', texto: 'Forma do jato' }));
-    box.appendChild(campoNum('Abertura do leque: jato (0°) até difuso (80°)', e.espalhamento || 0, 0, 80, 1, '°', function (v) { e.espalhamento = v; atualizarCamposSelecao(); }, { dec: 0 }));
-    box.appendChild(el('div', { class: 'nota', texto: 'Perfil de velocidade ao longo da saída' }));
-    box.appendChild(chips([['uniforme', 'Uniforme'], ['parabolico', 'Parabólico (duto)'], ['atmosferico', 'Vento atmosférico']], e.perfil, function (v) { guardarHistorico(true); e.perfil = v; atualizarCamposSelecao(); }));
     box.appendChild(campoTemp(e));
 
-    var var_ = el('details', { class: 'interno' }, [el('summary', { texto: 'Variação no tempo' })]);
-    if ((e.turb || 0) + (e.rajada || 0) + (e.giro || 0) > 0) var_.open = true;
-    var_.appendChild(campoNum('Turbulência na saída', (e.turb || 0) * 100, 0, 30, 1, '%', function (v) { e.turb = v / 100; r(); }, { dec: 0 }));
-    var_.appendChild(campoNum('Rajadas (amplitude)', (e.rajada || 0) * 100, 0, 60, 1, '%', function (v) { e.rajada = v / 100; r(); }, { dec: 0 }));
-    var_.appendChild(campoNum('Oscilação da direção', e.giro || 0, 0, 90, 1, '°', function (v) { e.giro = v; }, { dec: 0 }));
-    var_.appendChild(campoNum('Período das rajadas e oscilação', e.periodo || 4, 0.2, 30, 0.1, 's', function (v) { e.periodo = Math.max(0.05, v); }, { dec: 1 }));
+    var forma = grupo('Forma do jato', (e.espalhamento || 0) > 0 || (e.perfil && e.perfil !== 'uniforme'), 'Abertura em leque e distribuição da velocidade ao longo da saída.');
+    forma.appendChild(campoNum('Leque', e.espalhamento || 0, 0, 80, 1, '°', function (v) { e.espalhamento = v; atualizarCamposSelecao(); },
+      { dec: 0, dica: 'Meia abertura do leque. Em 0° o jato sai reto; com valor θ, a direção varia ao longo da saída de -θ a +θ em torno da direção principal, como nas aletas de um difusor.' }));
+    forma.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Perfil', 'Como a velocidade se distribui ao longo da saída.')])]));
+    forma.appendChild(chips([
+      ['uniforme', 'Uniforme', 'A mesma velocidade em toda a saída.'],
+      ['parabolico', 'Duto', 'Perfil parabólico de duto em regime laminar: nulo nas bordas e máximo no centro. A velocidade escolhida é a do centro; a média é 2/3 dela.'],
+      ['atmosferico', 'Vento', 'Vento sobre terreno aberto, pela lei de potência u(z) = U (z/z_ref)^0,15, com z medido a partir da borda de baixo e z_ref = ' + fmt(e.zref || 10, 1) + ' m. A velocidade escolhida é a da altura z_ref.']
+    ], e.perfil, function (v) { guardarHistorico(true); e.perfil = v; atualizarCamposSelecao(); }));
+    box.appendChild(forma);
+
+    var var_ = grupo('Variação no tempo', (e.turb || 0) + (e.rajada || 0) + (e.giro || 0) > 0, 'Rajadas, oscilação da direção e flutuações na saída.');
+    var_.appendChild(campoNum('Turbulência', (e.turb || 0) * 100, 0, 30, 1, '%', function (v) { e.turb = v / 100; r(); },
+      { dec: 0, dica: 'Flutuação suave da velocidade ao longo da saída e no tempo, com amplitude proporcional a esta porcentagem. Serve para quebrar simetrias; não reproduz o espectro de uma turbulência real.' }));
+    var_.appendChild(campoNum('Rajadas', (e.rajada || 0) * 100, 0, 60, 1, '%', function (v) { e.rajada = v / 100; r(); },
+      { dec: 0, dica: 'Amplitude da variação periódica (senoidal) da velocidade, em porcentagem da velocidade escolhida.' }));
+    var_.appendChild(campoNum('Oscilação', e.giro || 0, 0, 90, 1, '°', function (v) { e.giro = v; },
+      { dec: 0, dica: 'Amplitude da oscilação periódica da direção, como uma aleta que vai e volta.' }));
+    var_.appendChild(campoNum('Período', e.periodo || 4, 0.2, 30, 0.1, 's', function (v) { e.periodo = Math.max(0.05, v); },
+      { dec: 1, dica: 'Duração de um ciclo das rajadas e da oscilação.' }));
     box.appendChild(var_);
-    box.appendChild(el('div', { class: 'nota', texto: 'Na tela: arraste a ponta da seta (direção e velocidade) ou os quadrados das pontas (tamanho). Teclado: [ e ] giram 5°, + e - mudam 0,5 m/s.' }));
     atualizarCamposSelecao();
   }
   function atualizarForca() {
     var box = refSel.forca, e = E.elementos[E.sel]; if (!box || !e) return;
-    var f = E.forcasMed[E.sel], esc = E.esc, rhoAr = 101325 / (287.05 * (E.cfg.T0 + 273.15));
-    if (!f) { box.innerHTML = '<span>Força</span><span>sem contato com o ar</span>'; return; }
+    var f = E.forcasMed[E.sel], esc = E.esc;
+    var rhoAr = 101325 / (287.05 * (E.cfg.T0 + 273.15));
+    if (!f) { tabela(box, [['Força', '', 'sem contato com o ar']]); return; }
     var conv = rhoAr * Math.pow(esc.dx, 3) / (esc.dt * esc.dt), Uref = (E.cfg.uRefFixa ? E.cfg.uRef : esc.Umax) / esc.cv, D = Cena.alturaProjetada(e) / esc.dx;
     var cd = 2 * f[0] / (Uref * Uref * D), cl = -2 * f[1] / (Uref * Uref * D);
-    box.innerHTML = '<span>Força horizontal</span><span>' + fmt(f[0] * conv, 3) + ' N/m</span><span>Força vertical (para cima)</span><span>' + fmt(-f[1] * conv, 3) + ' N/m</span>' +
-      '<span>C<sub>D</sub> (arrasto)</span><span>' + fmt(cd, 3) + '</span><span>C<sub>L</sub> (sustentação)</span><span>' + fmt(cl, 3) + '</span>' +
-      '<span class="nota" style="grid-column:1/3">Por metro de profundidade. Coeficientes com U de referência ' + fmt(Uref * esc.cv, 2) + ' m/s e altura projetada ' + fmt(D * esc.dx, 3) + ' m.</span>';
+    var U = fmt(Uref * esc.cv, 2) + ' m/s', Dm = fmt(D * esc.dx, 3) + ' m';
+    tabela(box, [
+      ['Força horizontal', 'Força do ar sobre o objeto por metro de profundidade, positiva para a direita. Média móvel ao longo do tempo.', fmt(f[0] * conv, 3) + ' N/m'],
+      ['Força vertical', 'Força do ar sobre o objeto por metro de profundidade, positiva para cima. Média móvel ao longo do tempo.', fmt(-f[1] * conv, 3) + ' N/m'],
+      ['C<sub>D</sub> (arrasto)', 'Coeficiente de arrasto, C_D = 2F_x/(ρU²D), com U a velocidade de referência e D a altura projetada do objeto (valores abaixo). É o arrasto quando o escoamento é horizontal.', fmt(cd, 3)],
+      ['C<sub>L</sub> (sustentação)', 'Coeficiente de sustentação, C_L = 2F_y/(ρU²D), com F_y positiva para cima.', fmt(cl, 3)]
+    ], '<span class="nota">U = ' + U + ', D = ' + Dm + '</span>');
   }
 
   function montarPainelVisual() {
     var box = $('propVisual'); box.innerHTML = '';
-    var opc = [['velocidade', 'Velocidade'], ['pressao', 'Pressão'], ['vorticidade', 'Vorticidade']];
-    if (E.cfg.termico) opc.push(['temperatura', 'Temperatura']);
+    var opc = [
+      ['velocidade', 'Velocidade', 'Módulo da velocidade do ar, |u|.'],
+      ['pressao', 'Pressão', 'Pressão relativa p − p₀, em relação à pressão de referência do ar. Valores negativos indicam sucção.'],
+      ['vorticidade', 'Vorticidade', 'Rotação local do ar, ω = ∂v/∂x − ∂u/∂y, igual ao dobro da velocidade angular de rotação. Positiva no sentido anti-horário.']];
+    if (E.cfg.termico) opc.push(['temperatura', 'Temperatura', 'Temperatura do ar. A escala vai da menor à maior temperatura imposta.']);
     box.appendChild(chips(opc, E.campo, function (v) { E.campo = v; E.faixaOk = false; E.escalaFixa = false; montarPainelVisual(); }));
     if (E.campo === 'velocidade') {
-      box.appendChild(el('div', { class: 'nota', texto: 'Cores da velocidade' }));
-      box.appendChild(chips([['plasma', 'Plasma (perceptual)'], ['turbo', 'Arco-íris (turbo)']], E.cfg.paleta || 'plasma', function (v) { E.cfg.paleta = v; }));
+      box.appendChild(el('div', { class: 'linha' }, [rotulo('Cores', 'Paleta usada no mapa de velocidade.'), chips([
+        ['plasma', 'Plasma', 'Paleta perceptualmente uniforme: o brilho cresce sempre com o valor, e a leitura se mantém em tons de cinza e para a maioria das pessoas com daltonismo.'],
+        ['turbo', 'Arco-íris', 'Paleta Turbo, um arco-íris aprimorado: mais contraste entre faixas, mas o brilho não cresce sempre com o valor, o que pode sugerir fronteiras que não existem.']
+      ], E.cfg.paleta || 'plasma', function (v) { E.cfg.paleta = v; })]));
     }
-    if (fundoPlanta()) box.appendChild(campoNum('Opacidade do mapa sobre a planta', E.alfaMapa * 100, 10, 100, 1, '%', function (v) { E.alfaMapa = v / 100; }, { dec: 0, semNumero: true }));
-    box.appendChild(el('div', { class: 'linha', style: 'margin:6px 0' }, [el('button', { texto: 'Guardar para comparar', onclick: guardarComparacao }), el('button', { texto: 'Ver comparação', onclick: verComparacao })]));
-    function cb(rot, chave, depois) {
-      var c = el('input', { type: 'checkbox' }); c.checked = !!E[chave];
-      c.addEventListener('change', function () { E[chave] = c.checked; if (depois) depois(); });
-      return el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), c])]);
+    if (fundoPlanta()) box.appendChild(campoNum('Opacidade sobre a planta', E.alfaMapa * 100, 10, 100, 1, '%', function (v) { E.alfaMapa = v / 100; }, { dec: 0, semNumero: true }));
+    function cb(rot, chave, dica, depois) {
+      return campoCaixa(rot, E[chave], function (v) { E[chave] = v; if (depois) depois(); }, dica);
     }
-    box.appendChild(cb('Partículas (traçadores animados)', 'particulas', function () { rctx.clearRect(0, 0, rastro.width, rastro.height); }));
-    box.appendChild(cb('Linhas de corrente', 'linhas', function () { E.linhasCache = null; }));
-    box.appendChild(cb('Vetores de velocidade', 'vetores'));
-    box.appendChild(cb('Média no tempo (desde agora)', 'media', function () { zerarMedia(); E.faixaOk = false; }));
-    box.appendChild(cb('Travar escala de cores', 'escalaFixa', function () { E.faixaFixa = E.faixa.slice(); montarPainelVisual(); }));
+    box.appendChild(cb('Partículas', 'particulas', 'Pontos levados pelo ar, com rastro. Mostram as trajetórias, o caminho que o ar percorre.', function () { rctx.clearRect(0, 0, rastro.width, rastro.height); }));
+    box.appendChild(cb('Linhas de corrente', 'linhas', 'Curvas tangentes à velocidade no instante atual. Só coincidem com as trajetórias quando o escoamento não muda no tempo.', function () { E.linhasCache = null; }));
+    box.appendChild(cb('Vetores', 'vetores', 'Setas com a direção e a intensidade da velocidade em pontos de uma grade.'));
+    box.appendChild(cb('Média no tempo', 'media', 'Mostra a média dos campos a partir do momento em que é ligada, em vez do instante atual. Útil quando o escoamento oscila.', function () { zerarMedia(); E.faixaOk = false; }));
+    box.appendChild(cb('Travar escala', 'escalaFixa', 'Mantém os limites da barra de cores, em vez de ajustá-los ao campo atual. Útil para comparar instantes ou cenas.', function () { E.faixaFixa = E.faixa.slice(); montarPainelVisual(); }));
     if (E.escalaFixa) {
       var a = el('input', { type: 'number', value: +E.faixaFixa[0].toPrecision(4), step: 'any' }), b = el('input', { type: 'number', value: +E.faixaFixa[1].toPrecision(4), step: 'any' });
       a.addEventListener('change', function () { E.faixaFixa[0] = parseFloat(a.value); }); b.addEventListener('change', function () { E.faixaFixa[1] = parseFloat(b.value); });
       box.appendChild(el('div', { class: 'linha' }, [el('span', { texto: 'mín.' }), a, el('span', { texto: 'máx.' }), b]));
     }
+    box.appendChild(el('div', { class: 'linha', style: 'margin:8px 0 2px' }, [
+      el('button', { texto: 'Guardar para comparar', 'data-dica': 'Guarda uma imagem da tela e os coeficientes de força, para pôr lado a lado com outras situações.', onclick: guardarComparacao }),
+      el('button', { texto: 'Ver comparação', onclick: verComparacao })]));
   }
 
   /* Ar do ambiente: temperatura inicial do ar (que é também a referência T0 da aproximação de Boussinesq
@@ -1081,30 +1151,28 @@
     var info = el('div', { class: 'grandezas' }), aviso = el('div', {});
     function atualizarInfo() {
       var ar = Cena.propriedadesAr(c.T0);
-      info.innerHTML = [['Densidade ρ', fmt(ar.rho, 3) + ' kg/m³'], ['Viscosidade cinemática ν', fmt(ar.nu * 1e5, 3) + '×10⁻⁵ m²/s'],
-        ['Difusividade térmica α', fmt(ar.alfa * 1e5, 3) + '×10⁻⁵ m²/s'], ['Prandtl', fmt(ar.Pr, 3)]]
-        .map(function (l) { return '<span>' + l[0] + '</span><span>' + l[1] + '</span>'; }).join('');
+      tabela(info, [
+        ['Densidade ρ', 'Pela equação dos gases ideais, ρ = p/(RT), a 1 atm.', fmt(ar.rho, 3) + ' kg/m³'],
+        ['Viscosidade ν', 'Viscosidade cinemática, ν = μ/ρ, com μ pela lei de Sutherland.', fmt(ar.nu * 1e5, 3) + '×10⁻⁵ m²/s'],
+        ['Difusividade α', 'Difusividade térmica, α = k/(ρ c_p), com a condutividade k pela lei de Sutherland.', fmt(ar.alfa * 1e5, 3) + '×10⁻⁵ m²/s'],
+        ['Prandtl', 'Pr = ν/α: razão entre a difusão de quantidade de movimento e a de calor. Cerca de 0,71 para o ar.', fmt(ar.Pr, 3)]]);
       aviso.innerHTML = '';
       if (!propriedadesSaoDoAr(c, c.T0)) aviso.appendChild(el('div', { class: 'nota alerta' }, [
-        el('span', { texto: 'O fluido em uso tem ν = ' + fmt(c.nu, 7) + ' m²/s e α = ' + fmt(c.alfa, 7) + ' m²/s, diferentes do ar a ' + fmt(c.T0, 1) + ' °C (definidos pelo cenário ou em Fluido e domínio). ' }),
+        el('span', { texto: 'O fluido em uso (definido pelo cenário ou em Avançado) não é o ar a ' + fmt(c.T0, 1) + ' °C. ' }),
         el('button', { texto: 'Usar o ar a ' + fmt(c.T0, 1) + ' °C', onclick: function () { guardarHistorico(true); usarPropriedadesAr(); reconstruir(); montarPainelFluido(); } })]));
     }
-    box.appendChild(campoNum('Temperatura inicial do ar', c.T0, -20, 50, 0.5, '°C', function (v) {
+    box.appendChild(campoNum('Temperatura do ar', c.T0, -20, 50, 0.5, '°C', function (v) {
       definirTemperaturaAmbiente(v); atualizarInfo(); montarPainelFluido(true);
-    }, { dec: 1 }));
-    box.appendChild(el('div', { class: 'nota', texto: c.termico
-      ? 'Todo o ar do domínio começa nessa temperatura, e o escoamento é reiniciado. Saídas de ar e superfícies sem temperatura própria ficam nela. Ex.: sala a 30 °C e saída do ar-condicionado a 17 °C.'
-      : 'Com a temperatura desligada, este valor só define a densidade e a viscosidade do ar.' }));
-    box.appendChild(el('div', { class: 'nota', texto: 'Ar seco a 1 atm: ρ pela lei dos gases ideais, ν e α pela lei de Sutherland.' }));
-    box.appendChild(info); box.appendChild(aviso); atualizarInfo();
-    var term = el('input', { type: 'checkbox' }); term.checked = !!c.termico;
-    term.addEventListener('change', function () { guardarHistorico(true); c.termico = term.checked; reconstruir(); montarPainelFluido(); montarPainelVisual(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Simular temperatura (transporte de calor)' }), term])]));
-    if (c.termico) {
-      var gr = el('input', { type: 'checkbox' }); gr.checked = !!c.gravidade;
-      gr.addEventListener('change', function () { guardarHistorico(true); c.gravidade = gr.checked; reconstruir(); });
-      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Gravidade e empuxo (corte vertical; desligue em vista de cima)' }), gr])]));
-    }
+    }, { dec: 1, dica: c.termico
+      ? 'Temperatura em que todo o ar começa; mudar reinicia o escoamento. É também a referência T₀ do empuxo e a temperatura das saídas de ar e superfícies sem temperatura própria. Exemplo: sala a 30 °C com o ar-condicionado soprando a 17 °C.'
+      : 'Com a temperatura desligada, este valor só define a densidade e a viscosidade do ar. Mudar reinicia o escoamento.' }));
+    box.appendChild(aviso);
+    box.appendChild(campoCaixa('Simular temperatura', c.termico, function (v) { guardarHistorico(true); c.termico = v; reconstruir(); montarPainelFluido(); montarPainelVisual(); },
+      'Calcula também o transporte de calor pelo ar (advecção e difusão). Desligado, o ar fica com temperatura uniforme e o cálculo é mais leve.'));
+    if (c.termico) box.appendChild(campoCaixa('Gravidade e empuxo', c.gravidade, function (v) { guardarHistorico(true); c.gravidade = v; reconstruir(); },
+      'Ar mais quente fica menos denso e sobe (aproximação de Boussinesq). Use em cortes verticais; desligue em vista de cima, em que a gravidade é perpendicular ao plano.'));
+    var props = grupo('Propriedades do ar', false, 'Ar seco a 1 atm na temperatura escolhida. Densidade pelos gases ideais; viscosidade e condutividade pela lei de Sutherland, com as constantes de White (2006).');
+    props.appendChild(info); box.appendChild(props); atualizarInfo();
   }
 
   function montarPainelFluido(semAmbiente) {
@@ -1112,27 +1180,31 @@
     if (!semAmbiente) montarPainelAmbiente();
     var box = $('propFluido'), c = E.cfg; box.innerHTML = '';
     function aplicar(f, reiniciar) { return function (v) { f(v); reconstruir(reiniciar); montarPainelVisual(); }; }
-    box.appendChild(el('div', { class: 'nota', texto: 'As bordas do domínio são paredes. Para o ar sair, desenhe uma Abertura.' }));
-    var nu = campoNum('Viscosidade cinemática ν', c.nu, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.nu = Math.max(1e-7, v); }), { dec: 7 });
-    nu._rg.style.display = 'none'; box.appendChild(nu);
-    box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Ar na temperatura ambiente (' + fmt(c.T0, 1) + ' °C)', onclick: function () { guardarHistorico(true); usarPropriedadesAr(); reconstruir(); montarPainelFluido(); } })]));
-    var re = campoNum('Ou defina o Reynolds (ajusta ν)', E.esc.Umax * c.Lc / c.nu, 1, 1e7, 'any', '', aplicar(function (v) { c.nu = (c.uRefFixa ? c.uRef : E.esc.Umax) * c.Lc / Math.max(1e-9, v); montarPainelFluido(); }), { dec: 0 });
-    re._rg.style.display = 'none'; box.appendChild(re);
-    box.appendChild(campoNum('Comprimento característico L', c.Lc, 0.001, 100, 'any', 'm', function (v) { c.Lc = Math.max(1e-4, v); }, { dec: 3 }));
-    var ufix = el('input', { type: 'checkbox' }); ufix.checked = !!c.uRefFixa;
-    ufix.addEventListener('change', function () { c.uRefFixa = ufix.checked; montarPainelFluido(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Fixar U de referência (senão, maior saída de ar)' }), ufix])]));
-    if (c.uRefFixa) box.appendChild(campoNum('U de referência', c.uRef, 0.01, 100, 'any', 'm/s', function (v) { c.uRef = v; }, { dec: 2 }));
-    if (c.termico) {
-      var al = campoNum('Difusividade térmica α', c.alfa, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.alfa = Math.max(1e-7, v); montarPainelAmbiente(); }), { dec: 7 }); al._rg.style.display = 'none'; box.appendChild(al);
-    }
-    var les = el('input', { type: 'checkbox' }); les.checked = !!c.les;
-    les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Modelo de turbulência LES (Smagorinsky)' }), les])]));
-    box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; exec.mudarParametros({ cs: v }); }, { dec: 2, semNumero: true }));
-    var curvo = el('input', { type: 'checkbox' }); curvo.checked = c.contornoCurvo !== false;
-    curvo.addEventListener('change', function () { guardarHistorico(true); c.contornoCurvo = curvo.checked; reconstruir(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Contornos curvos (bounce-back interpolado de Bouzidi)' }), curvo])]));
+    box.appendChild(subtitulo('Fluido'));
+    box.appendChild(campoNum('Viscosidade ν', c.nu, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.nu = Math.max(1e-7, v); }),
+      { dec: 7, semBarra: true, dica: 'Viscosidade cinemática do fluido. Ar a 20 °C: 1,51×10⁻⁵ m²/s.' }));
+    box.appendChild(campoNum('Reynolds', E.esc.Umax * c.Lc / c.nu, 1, 1e7, 'any', '', aplicar(function (v) { c.nu = (c.uRefFixa ? c.uRef : E.esc.Umax) * c.Lc / Math.max(1e-9, v); montarPainelFluido(); }),
+      { dec: 0, semBarra: true, dica: 'Re = UL/ν, razão entre as forças de inércia e as viscosas. Mudar este valor ajusta ν, mantendo U e L.' }));
+    if (c.termico) box.appendChild(campoNum('Difusividade α', c.alfa, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.alfa = Math.max(1e-7, v); montarPainelAmbiente(); }),
+      { dec: 7, semBarra: true, dica: 'Difusividade térmica do fluido. Ar a 20 °C: 2,12×10⁻⁵ m²/s.' }));
+    box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Usar o ar a ' + fmt(c.T0, 1) + ' °C',
+      'data-dica': 'Volta ν e α aos valores do ar seco na temperatura do ambiente.',
+      onclick: function () { guardarHistorico(true); usarPropriedadesAr(); reconstruir(); montarPainelFluido(); } })]));
+
+    box.appendChild(subtitulo('Escalas de referência', 'Usadas no Reynolds, no Richardson, no Strouhal e nos coeficientes de força.'));
+    box.appendChild(campoNum('Comprimento L', c.Lc, 0.001, 100, 'any', 'm', function (v) { c.Lc = Math.max(1e-4, v); },
+      { dec: 3, semBarra: true, dica: 'Comprimento característico, como o diâmetro de um obstáculo ou a largura de uma saída de ar. Também é o comprimento do C_D total.' }));
+    box.appendChild(campoCaixa('Fixar U', c.uRefFixa, function (v) { c.uRefFixa = v; montarPainelFluido(); },
+      'Desligado, a velocidade de referência U é a maior entre as saídas de ar. Ligado, usa o valor escolhido.'));
+    if (c.uRefFixa) box.appendChild(campoNum('U de referência', c.uRef, 0.01, 100, 'any', 'm/s', function (v) { c.uRef = v; }, { dec: 2, semBarra: true }));
+
+    box.appendChild(subtitulo('Modelo numérico'));
+    box.appendChild(campoCaixa('Turbulência (LES)', c.les, function (v) { guardarHistorico(true); c.les = v; reconstruir(); },
+      'Modelo de Smagorinsky (1963): acrescenta a viscosidade turbulenta ν_t = (C_s Δ)²|S| para representar os turbilhões menores que uma célula. Em Reynolds altos, evita que a simulação fique instável.'));
+    box.appendChild(campoNum('Constante C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; exec.mudarParametros({ cs: v }); },
+      { dec: 2, semNumero: true, dica: 'Constante do modelo de Smagorinsky. O padrão é 0,18; valores maiores amortecem mais os turbilhões pequenos.' }));
+    box.appendChild(campoCaixa('Contornos curvos', c.contornoCurvo !== false, function (v) { guardarHistorico(true); c.contornoCurvo = v; reconstruir(); },
+      'Usa a posição real da superfície dentro de cada célula (Bouzidi, Firdaouss e Lallemand, 2001), em vez de transformar contornos curvos e inclinados em degraus. Mais preciso; desligue só para comparar.'));
   }
 
   // ---------------- domínio e escala ----------------
@@ -1159,29 +1231,48 @@
     }
     iL.addEventListener('change', aplicar); iH.addEventListener('change', aplicar);
     if (escalar) iL.addEventListener('input', function () { var L = parseFloat(iL.value); if (L > 0) iH.value = +(c.altura * L / c.largura).toPrecision(6); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Largura (x)' }), el('b', { texto: fmt(c.largura, 2) + ' m' })]), el('div', { class: 'linha' }, [iL, el('span', { class: 'nota', texto: 'm' })])]));
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Altura (z)' }), el('b', { texto: fmt(c.altura, 2) + ' m' })]), el('div', { class: 'linha' }, [iH, el('span', { class: 'nota', texto: escalar ? 'm (segue a proporção)' : 'm' })])]));
-    box.appendChild(el('div', { class: 'nota', texto: 'Ao mudar o tamanho:' }));
-    box.appendChild(chips([['manter', 'Manter os objetos'], ['escalar', 'Escalar tudo junto']], E.modoTamanho, function (v) { E.modoTamanho = v; montarPainelDominio(); }));
-    box.appendChild(el('div', { class: 'nota', texto: escalar
-      ? 'A cena inteira cresce ou diminui na mesma proporção. Velocidades e fluido não mudam, então o Reynolds (Re = UL/ν) muda junto com o tamanho.'
-      : 'Os objetos mantêm tamanho e ficam presos ao chão e à parede da esquerda. Saídas de ar e aberturas encostadas na borda direita ou no teto acompanham essa borda; as que vão de uma borda à outra são esticadas.' }));
-    var res = el('select', {});
-    [160, 240, 320, 400, 480, 600].forEach(function (n) { var o = el('option', { value: n, texto: n + ' células na largura' }); if (n === c.nx) o.selected = true; res.appendChild(o); });
-    if ([160, 240, 320, 400, 480, 600].indexOf(c.nx) < 0) { var o2 = el('option', { value: c.nx, texto: c.nx + ' células na largura' }); o2.selected = true; res.appendChild(o2); }
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Largura (x)', 'Mudar o tamanho reinicia o ar.'), el('span', { class: 'valor' }, [iL, el('span', { class: 'unid', texto: 'm' })])])]));
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Altura (z)', escalar ? 'Segue a proporção da largura.' : 'A altura z é medida a partir da borda de baixo.'), el('span', { class: 'valor' }, [iH, el('span', { class: 'unid', texto: 'm' })])])]));
+    box.appendChild(el('div', { class: 'linha' }, [rotulo('Ao mudar', 'O que acontece com os objetos quando a largura ou a altura mudam.'), chips([
+      ['manter', 'Manter objetos', 'Os objetos mantêm o tamanho e ficam presos ao chão e à parede da esquerda. Saídas de ar e aberturas na borda direita ou no teto acompanham essa borda; as que vão de uma borda à outra são esticadas.'],
+      ['escalar', 'Escalar tudo', 'A cena inteira cresce ou diminui na mesma proporção. Velocidades e fluido não mudam, então o Reynolds (Re = UL/ν) muda junto com o tamanho: a cena fica geometricamente, mas não dinamicamente, semelhante.']
+    ], E.modoTamanho, function (v) { E.modoTamanho = v; montarPainelDominio(); })]));
+    var res = el('select', {}), opcoes = [160, 240, 320, 400, 480, 600];
+    if (opcoes.indexOf(c.nx) < 0) opcoes.push(c.nx);
+    opcoes.sort(function (a, b) { return a - b; }).forEach(function (n) { var o = el('option', { value: n, texto: n + ' células' }); if (n === c.nx) o.selected = true; res.appendChild(o); });
     res.addEventListener('change', function () { guardarHistorico(true); c.nx = +res.value; reconstruir(true); montarPainel(); montarPainelDominio(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Resolução (mais células: mais detalhe, mais lento)' })]), res]));
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Resolução', 'Número de células na largura. Mais células resolvem detalhes menores, mas o custo de cada segundo simulado cresce com cerca do cubo desse número (mais células e passos de tempo menores). Mudar reinicia o ar.'), res])]));
     var esc = E.esc;
-    box.appendChild(el('div', { class: 'nota', texto: 'Grade ' + esc.nx + ' × ' + esc.ny + ' células; cada célula tem Δx = ' + (esc.dx < 0.1 ? fmt(esc.dx * 1000, 1) + ' mm' : fmt(esc.dx, 3) + ' m') + '. Detalhes menores que cerca de 2Δx não são resolvidos.' }));
-    function cb(rot, chave) {
-      var i = el('input', { type: 'checkbox' }); i.checked = !!E[chave];
-      i.addEventListener('change', function () { E[chave] = i.checked; });
-      return el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), i])]);
-    }
-    box.appendChild(cb('Régua em metros nas bordas', 'regua'));
-    box.appendChild(cb('Linhas de referência sobre o domínio', 'gradeRef'));
+    box.appendChild(el('div', { class: 'nota' }, [rotulo('Grade ' + esc.nx + ' × ' + esc.ny + ', célula de ' + (esc.dx < 0.1 ? fmt(esc.dx * 1000, 1) + ' mm' : fmt(esc.dx, 3) + ' m'),
+      'Δx, o lado de uma célula. Detalhes menores que cerca de 2Δx não são resolvidos.')]));
+    function cb(rot, chave, dica) { return campoCaixa(rot, E[chave], function (v) { E[chave] = v; }, dica); }
+    box.appendChild(cb('Régua', 'regua', 'Distâncias em metros nas bordas de cima e da esquerda.'));
+    box.appendChild(cb('Linhas de referência', 'gradeRef', 'Linhas de grade sobre o domínio, alinhadas com a régua.'));
     mostrarCursor([-1, -1]);
   }
+
+  var DICA_GRANDEZA = {
+    'Tempo simulado': 'Tempo físico decorrido na simulação.',
+    'Passos por segundo': 'Passos de tempo calculados por segundo real.',
+    'Capacidade do cálculo': 'Quantos segundos simulados o computador consegue calcular por segundo real, sem esperar pela meta de velocidade.',
+    'Cálculo': 'Em segundo plano (Web Worker), a interface continua respondendo enquanto o cálculo roda. Aberto direto do arquivo, sem servidor, o navegador não permite isso e o cálculo roda na linha da interface.',
+    'Grade': 'Número de células na largura e na altura.',
+    'Δx': 'Lado de uma célula da grade.',
+    'Δt': 'Passo de tempo físico. É escolhido para que a maior velocidade das saídas de ar fique em cerca de 0,08 em unidades de rede (Mach de rede perto de 0,14) e diminui sozinho se o ar acelerar muito.',
+    'U de referência': 'Velocidade usada no Reynolds e nos coeficientes: a maior entre as saídas de ar, ou a fixada em Avançado.',
+    'L característico': 'Comprimento usado no Reynolds, no Richardson e no C_D total (Avançado).',
+    'Reynolds do fluido': 'Re = UL/ν com a viscosidade do fluido escolhido.',
+    'Reynolds simulado': 'Re com a viscosidade efetiva do cálculo. Fica menor que o do fluido quando a grade não alcança a viscosidade pedida; o resultado corresponde a este valor.',
+    'τ (relaxação)': 'Tempo de relaxação do método de Lattice Boltzmann, τ = 3ν_rede + 1/2. O cálculo exige τ acima de um mínimo (0,51 por padrão) para ficar estável.',
+    'ν efetiva': 'Viscosidade usada de fato no cálculo. Maior que a do fluido quando τ chega ao mínimo.',
+    'Mach de rede (máx.)': 'Maior velocidade em unidades de rede dividida pela velocidade do som da rede (1/√3). Acima de 0,3, os erros de compressibilidade artificial deixam de ser desprezíveis.',
+    'Células com velocidade limitada': 'Células em que o núcleo cortou a velocidade para manter a estabilidade (marcadas em verde). Nelas o resultado deixa de ser solução de Navier-Stokes.',
+    'Prandtl ν/α': 'Razão entre a difusão de quantidade de movimento e a de calor.',
+    'β·máx|T − T₀| (Boussinesq)': 'Maior variação relativa de densidade, com β = 1/T₀. Acima de 0,1 a aproximação de Boussinesq perde precisão (Gray e Giorgini, 1976).',
+    'Richardson gβΔT·L/U²': 'Importância do empuxo frente à inércia. Ri muito menor que 1: domina a convecção forçada (ventilação). Muito maior que 1: domina a convecção natural.',
+    'C_D total (obstáculos)': 'Coeficiente de arrasto de todos os obstáculos somados, com o L característico.',
+    'C_L total': 'Coeficiente de sustentação de todos os obstáculos somados, com o L característico.'
+  };
 
   function atualizarGrandezas() {
     var esc = E.esc, c = E.cfg, sol = E.sol, box = $('grandezas');
@@ -1208,11 +1299,15 @@
     }
     var ct = coefTotais();
     if (ct) { linhas.push(['C_D total (obstáculos)', fmt(ct.cd, 3)]); linhas.push(['C_L total', fmt(ct.cl, 3)]); }
-    box.innerHTML = linhas.map(function (l) { return '<span>' + l[0] + '</span><span' + (l[2] ? ' class="alerta"' : '') + '>' + l[1] + '</span>'; }).join('') +
+    var alertas = linhas.filter(function (l) { return l[2]; }).length;
+    tabela(box, linhas.map(function (l) { return [l[0], DICA_GRANDEZA[l[0]], l[1], l[2]]; }), '' +
       (esc.limitado ? '<span class="nota alerta" style="grid-column:1/3">A resolução não alcança a viscosidade pedida: a simulação usa ν efetiva maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + '). Os resultados correspondem ao Reynolds simulado. Para chegar mais perto, aumente a resolução ou reduza o domínio.</span>' : '') +
       (E.nCortadas > 0 ? '<span class="nota alerta" style="grid-column:1/3">O cálculo limitou a velocidade em algumas células (Mach de rede acima de ' + fmt(Math.sqrt(3 * LBM.U2_MAX), 1) + '). Nelas a colisão não conserva quantidade de movimento e o resultado deixa de ser solução de Navier-Stokes.</span>' : '') +
       (c.termico && c.gravidade && bdT > 0.1 ? '<span class="nota alerta" style="grid-column:1/3">Há superfícies ou saídas de ar a mais de cerca de 30 K da temperatura ambiente. A aproximação de Boussinesq perde precisão, e o empuxo junto a elas é aproximado.</span>' : '') +
-      (Ma > 0.3 ? '<span class="nota alerta" style="grid-column:1/3">Mach de rede alto: efeitos de compressibilidade artificiais. Reduza a velocidade ou aumente a resolução.</span>' : '');
+      (Ma > 0.3 ? '<span class="nota alerta" style="grid-column:1/3">Mach de rede alto: efeitos de compressibilidade artificiais. Reduza a velocidade ou aumente a resolução.</span>' : ''));
+    var resumo = $('resumoGrandezas');
+    var tr = alertas ? 'Grandezas (' + alertas + (alertas > 1 ? ' alertas)' : ' alerta)') : 'Grandezas';
+    if (resumo.textContent !== tr) { resumo.textContent = tr; resumo.classList.toggle('alerta', alertas > 0); }
     atualizarForca();
   }
 
@@ -1220,10 +1315,11 @@
   function montarSonda() {
     var box = $('propSonda'); box.innerHTML = '';
     var ids = []; E.elementos.forEach(function (e, id) { if (e.tipo === 'sonda') ids.push(id); });
-    if (!ids.length) { box.appendChild(el('div', { class: 'nota', texto: 'Use a ferramenta Sonda e clique no escoamento para medir num ponto e ver o gráfico no tempo.' })); sondaSel = null; return; }
+    $('secSonda').hidden = !ids.length;
+    if (!ids.length) { sondaSel = null; return; }
     if (ids.indexOf(E.sel) >= 0) sondaSel = E.sel; else if (ids.indexOf(sondaSel) < 0) sondaSel = ids[ids.length - 1];
     var e = E.elementos[sondaSel];
-    var gs = [['mod', '|u|'], ['u', 'u (horiz.)'], ['v', 'v (vert.)'], ['p', 'p'], ['T', 'T']];
+    var gs = [['mod', '|u|', 'Módulo da velocidade.'], ['u', 'u', 'Componente horizontal da velocidade, positiva para a direita.'], ['v', 'v', 'Componente vertical da velocidade, positiva para cima.'], ['p', 'p', 'Pressão relativa p − p₀.'], ['T', 'T', 'Temperatura.']];
     if (!E.cfg.termico) gs.pop();
     box.appendChild(chips(gs, e.grandeza || 'mod', function (v) { e.grandeza = v; }));
     box.appendChild(refSel.sondaTxt = el('div', { class: 'grandezas' }));
@@ -1245,9 +1341,11 @@
     g.fillStyle = '#9aa4b2'; g.font = '11px sans-serif'; g.fillText(fmt(hi, 3) + ' ' + un, 4, 11); g.fillText(fmt(lo, 3) + ' ' + un, 4, H - 3); g.fillText(fmt(t1 - t0, 2) + ' s', W - 50, H - 3);
     if (refSel.sondaTxt) {
       var f = frequencia(h, ch === 'mod' ? 'v' : ch), Uref = E.cfg.uRefFixa ? E.cfg.uRef : E.esc.Umax, ult = h[h.length - 1][1];
-      refSel.sondaTxt.innerHTML = '<span>Valor atual</span><span>' + fmt(ult[ch], 3) + ' ' + un + '</span>' +
-        '<span>Frequência dominante</span><span>' + (f ? fmt(f, 3) + ' Hz' : '–') + '</span>' +
-        '<span>Strouhal f·L/U</span><span>' + (f ? fmt(f * E.cfg.Lc / Uref, 3) : '–') + '</span>';
+      tabela(refSel.sondaTxt, [
+        ['Valor atual', '', fmt(ult[ch], 3) + ' ' + un],
+        ['Frequência dominante', 'Frequência de oscilação do sinal, estimada pelos cruzamentos do valor médio no trecho do gráfico.', f ? fmt(f, 3) + ' Hz' : '–'],
+        ['Strouhal f·L/U', 'St = fL/U, com L e U as escalas de referência (Avançado). Na esteira de um cilindro, St fica perto de 0,2 numa ampla faixa de Reynolds (Williamson, 1996).', f ? fmt(f * E.cfg.Lc / Uref, 3) : '–']
+      ]);
     }
   }
 
