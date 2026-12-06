@@ -45,8 +45,8 @@
     ['importar', 'Importar planta', 'I'], ['importarPerfil', 'Importar veículo', 'K']
   ];
   var DICAS = {
-    selecionar: 'Clique para selecionar e arraste para mover. Na saída de ar, arraste a ponta da seta para mudar a direção.',
-    fonte: 'Arraste um traço onde o ar sai. A direção começa apontando para dentro do ambiente.',
+    selecionar: 'Clique para selecionar e arraste para mover. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade; arraste os quadrados das pontas para mudar o tamanho.',
+    fonte: 'Arraste um traço onde o ar sai. A seta começa perpendicular ao traço, apontando para dentro do ambiente.',
     abertura: 'Arraste um traço por onde o ar pode sair do ambiente (pressão ambiente).',
     parede: 'Arraste para criar a parede. As pontas se encaixam em paredes existentes. Shift prende o ângulo.',
     vao: 'Arraste sobre uma parede para abrir uma porta ou janela.',
@@ -275,7 +275,54 @@
     ctx.beginPath(); ctx.moveTo(ex + 3 * dpr * Math.cos(a), ey - 3 * dpr * Math.sin(a)); ctx.lineTo(ex - h * Math.cos(a - 0.45), ey + h * Math.sin(a - 0.45)); ctx.lineTo(ex - h * Math.cos(a + 0.45), ey + h * Math.sin(a + 0.45)); ctx.fill();
     return [ex, ey];
   }
-  function pontaSeta(e) { var m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), a = e.ang * Math.PI / 180, L = 42 * dpr; return [m[0] + L * Math.cos(a), m[1] - L * Math.sin(a)]; }
+  // Seta da saída de ar: o comprimento na tela cresce com a velocidade, em escala logarítmica, para que
+  // uma brisa e um vendaval caibam na mesma vista. O valor exato aparece no rótulo e no painel.
+  var SETA_MIN = 26, SETA_K = 30; // pixels: seta de velocidade zero e acréscimo a cada dobra de (1 + v)
+  function compSeta(vel) { return (SETA_MIN + SETA_K * Math.log(1 + Math.max(0, vel)) / Math.LN2) * dpr; }
+  function velDaSeta(Lpx) { return Math.max(0, Math.pow(2, (Lpx / dpr - SETA_MIN) / SETA_K) - 1); }
+  function meioTela(e) { return paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2); }
+  function pontaSeta(e) { var m = meioTela(e), a = e.ang * Math.PI / 180, L = compSeta(e.vel); return [m[0] + L * Math.cos(a), m[1] - L * Math.sin(a)]; }
+  function normAng(a) { return ((a % 360) + 540) % 360 - 180; } // leva para [-180, 180)
+  // geometria de um traço de saída: comprimento, perpendicular mais próxima da direção atual e inclinação em relação a ela
+  function geometriaSaida(e) {
+    var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), aSeg = Math.atan2(-(e.y2 - e.y1), e.x2 - e.x1) * 180 / Math.PI;
+    var n1 = normAng(aSeg + 90), n2 = normAng(aSeg - 90);
+    var n = Math.abs(normAng(e.ang - n1)) <= Math.abs(normAng(e.ang - n2)) ? n1 : n2;
+    return { L: L, normal: n, incl: normAng(e.ang - n) };
+  }
+  /* Vazão volumétrica por metro de profundidade (m²/s): q = integral de u·n ao longo do traço.
+   * Repete o perfil e o leque de Cena.atualizarFontes, sem rajadas nem turbulência (valor médio). */
+  function vazaoSaida(e) {
+    var g = geometriaSaida(e), N = 200, soma = 0, esc = E.esc, H = esc.ny * esc.dx, nr = g.normal * Math.PI / 180;
+    var am = e.ang * Math.PI / 180, txm = e.x2 - e.x1, tym = -(e.y2 - e.y1), sg = (Math.cos(am) * tym - Math.sin(am) * txm) >= 0 ? 1 : -1;
+    for (var i = 0; i < N; i++) {
+      var s = (i + 0.5) / N, perfil = 1;
+      if (e.perfil === 'parabolico') perfil = 4 * s * (1 - s);
+      else if (e.perfil === 'atmosferico') perfil = Math.pow(Math.max(0.01, H - (e.y1 + s * (e.y2 - e.y1))) / Math.max(0.1, e.zref || 10), 0.15);
+      var a = (e.ang + sg * (e.espalhamento || 0) * (2 * s - 1)) * Math.PI / 180;
+      soma += perfil * Math.cos(a - nr);
+    }
+    return e.vel * g.L * soma / N;
+  }
+  function descreverDirecao(ang) {
+    var a = Math.round(normAng(ang));
+    if (a === 0) return 'Horizontal, para a direita.';
+    if (a === -180) return 'Horizontal, para a esquerda.';
+    if (a === 90) return 'Vertical, para cima.';
+    if (a === -90) return 'Vertical, para baixo.';
+    var lado = Math.abs(a) < 90 ? 'para a direita' : 'para a esquerda', incl = Math.abs(a) < 90 ? Math.abs(a) : 180 - Math.abs(a);
+    return 'Para ' + (a > 0 ? 'cima' : 'baixo') + ' e ' + lado + ', ' + incl + '° ' + (a > 0 ? 'acima' : 'abaixo') + ' da horizontal.';
+  }
+  // alça do elemento selecionado sob o ponteiro (pixels de tela): 'seta', 'p1', 'p2' ou null
+  function alcaEm(p) {
+    var e = E.elementos[E.sel]; if (!e || !('x1' in e)) return null;
+    var r = 10 * dpr;
+    if (e.tipo === 'fonte' && !e.fechada) { var pt = pontaSeta(e); if (Math.hypot(pt[0] - p[0], pt[1] - p[1]) < r + 2 * dpr) return 'seta'; }
+    var a = paraTela(e.x1, e.y1), b = paraTela(e.x2, e.y2);
+    if (Math.hypot(a[0] - p[0], a[1] - p[1]) < r) return 'p1';
+    if (Math.hypot(b[0] - p[0], b[1] - p[1]) < r) return 'p2';
+    return null;
+  }
   function desenharElementos() {
     var s = E.vista.s;
     E.elementos.forEach(function (e, id) {
@@ -298,12 +345,25 @@
           ctx.fillStyle = '#222'; ctx.fillText(tx, mm[0] - tw / 2 + 5 * dpr, mm[1] + 4 * dpr);
         }
         if (e.tipo === 'fonte' && !e.fechada) {
-          var m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), sp = e.espalhamento || 0;
-          if (sp > 2) { seta(m[0], m[1], e.ang + sp, 26 * dpr, 'rgba(79,227,154,0.6)'); seta(m[0], m[1], e.ang - sp, 26 * dpr, 'rgba(79,227,154,0.6)'); }
-          var pt = seta(m[0], m[1], e.ang, 42 * dpr, '#4fe39a');
-          if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(pt[0], pt[1], 7 * dpr, 0, 7); ctx.stroke(); }
-          ctx.fillStyle = '#4fe39a'; ctx.font = (11 * dpr) + 'px sans-serif';
-          ctx.fillText(fmt(e.vel, 1) + ' m/s' + (e.temp != null ? '  ' + fmt(e.temp, 0) + ' °C' : ''), m[0] + 8 * dpr, m[1] + 16 * dpr);
+          var m = meioTela(e), sp = e.espalhamento || 0, Ls = compSeta(e.vel);
+          if (sel && E.arrasto && E.arrasto.seta) { // referência: perpendicular à saída
+            var gn = geometriaSaida(e).normal * Math.PI / 180;
+            ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.2 * dpr; ctx.setLineDash([4 * dpr, 4 * dpr]);
+            ctx.beginPath(); ctx.moveTo(m[0], m[1]); ctx.lineTo(m[0] + Ls * Math.cos(gn), m[1] - Ls * Math.sin(gn)); ctx.stroke(); ctx.setLineDash([]);
+          }
+          if (sp > 2) { seta(m[0], m[1], e.ang + sp, Ls * 0.65, 'rgba(79,227,154,0.6)'); seta(m[0], m[1], e.ang - sp, Ls * 0.65, 'rgba(79,227,154,0.6)'); }
+          var pt = seta(m[0], m[1], e.ang, Ls, '#4fe39a');
+          if (sel) {
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(pt[0], pt[1], 8 * dpr, 0, 7); ctx.stroke();
+            var ar = e.ang * Math.PI / 180, rot = fmt(e.vel, 1) + ' m/s  ' + fmt(normAng(e.ang), 0) + '°';
+            ctx.font = '600 ' + (11.5 * dpr) + 'px sans-serif'; var lw = ctx.measureText(rot).width + 10 * dpr;
+            var lx = pt[0] + 16 * dpr * Math.cos(ar) - (Math.cos(ar) < 0 ? lw : 0), ly = pt[1] - 16 * dpr * Math.sin(ar) + (Math.sin(ar) < 0 ? 12 * dpr : 0);
+            ctx.fillStyle = 'rgba(12,16,23,0.85)'; ctx.fillRect(lx, ly - 13 * dpr, lw, 18 * dpr);
+            ctx.fillStyle = '#4fe39a'; ctx.fillText(rot, lx + 5 * dpr, ly);
+          } else {
+            ctx.fillStyle = '#4fe39a'; ctx.font = (11 * dpr) + 'px sans-serif';
+            ctx.fillText(fmt(e.vel, 1) + ' m/s' + (e.temp != null ? '  ' + fmt(e.temp, 0) + ' °C' : ''), m[0] + 8 * dpr, m[1] + 16 * dpr);
+          }
         }
       } else if (e.tipo === 'roda') {
       box.appendChild(el('div', { class: 'nota', texto: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.' }));
@@ -325,6 +385,13 @@
         contorno(e, sel ? '#ffffff' : (e.temp > E.cfg.T0 ? '#ff8a65' : '#64b5f6'), sel ? 2 : 1.5);
       }
     });
+    var es = E.elementos[E.sel];
+    if (es && 'x1' in es && E.ferramenta === 'selecionar') { // alças para esticar e girar o traço
+      [paraTela(es.x1, es.y1), paraTela(es.x2, es.y2)].forEach(function (q) {
+        var h = 5 * dpr; ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0c1017'; ctx.lineWidth = 1.5 * dpr;
+        ctx.fillRect(q[0] - h, q[1] - h, 2 * h, 2 * h); ctx.strokeRect(q[0] - h, q[1] - h, 2 * h, 2 * h);
+      });
+    }
   }
   function contorno(e, cor, lw) {
     ctx.strokeStyle = cor; ctx.lineWidth = lw * dpr; ctx.setLineDash(lw > 1.8 ? [6 * dpr, 4 * dpr] : []); ctx.beginPath();
@@ -442,6 +509,15 @@
     if (nx * cx + ny * cy < 0) { nx = -nx; ny = -ny; }
     return Math.round(Math.atan2(-ny, nx) * 180 / Math.PI);
   }
+  // cursor e dica conforme o que está sob o ponteiro na ferramenta Selecionar
+  function atualizarPonteiro(p, w, naTela) {
+    var alca = naTela ? alcaEm(p) : null, txt = DICAS.selecionar, cur = 'default';
+    if (alca === 'seta') { cur = 'grab'; txt = 'Arraste a ponta da seta: o ângulo define para onde o ar vai e o comprimento define a velocidade. Shift prende em 15°; Ctrl muda só a direção.'; }
+    else if (alca) { cur = 'move'; txt = 'Arraste a extremidade para mudar o tamanho e a inclinação do traço. Shift prende o ângulo.'; }
+    else if (naTela && acertar(w[0], w[1]) >= 0) cur = 'pointer';
+    tela.style.cursor = cur;
+    if (E._dica !== txt) { $('dica').textContent = txt; E._dica = txt; }
+  }
   function adicionar(e) { guardarHistorico(true); E.elementos.push(e); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); }
 
   tela.addEventListener('mousedown', function (ev) {
@@ -449,9 +525,8 @@
     if (ev.button === 1 || ev.altKey) { E.arrasto = { pan: true, px: p[0], py: p[1] }; ev.preventDefault(); return; }
     if (ev.button !== 0) return;
     if (f === 'selecionar') {
-      if (E.sel >= 0 && E.elementos[E.sel] && E.elementos[E.sel].tipo === 'fonte') {
-        var pt = pontaSeta(E.elementos[E.sel]); if (Math.hypot(pt[0] - p[0], pt[1] - p[1]) < 12 * dpr) { guardarHistorico(true); E.arrasto = { seta: true }; return; }
-      }
+      var alca = alcaEm(p);
+      if (alca) { guardarHistorico(true); E.arrasto = alca === 'seta' ? { seta: true } : { ponta: alca }; tela.style.cursor = alca === 'seta' ? 'grabbing' : 'move'; return; }
       var antes = E.sel; E.sel = acertar(w[0], w[1]); montarPainel();
       if (E.sel >= 0) { guardarHistorico(true); E.arrasto = { mover: true, x: w[0], y: w[1], moveu: false, alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) }; }
       return;
@@ -473,12 +548,26 @@
     if (E.poligono) E.poligono.mouse = w;
     if (ev.target === tela) mostrarCursor(w);
     if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
-    if (A && A.seta) {
-      var e = E.elementos[E.sel], m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), ang = Math.atan2(-(p[1] - m[1]), p[0] - m[0]) * 180 / Math.PI;
+    if (A && A.seta) { // direção pelo ângulo e velocidade pelo comprimento da seta; Ctrl muda só a direção
+      var e = E.elementos[E.sel], m = meioTela(e), dxp = p[0] - m[0], dyp = p[1] - m[1], ang = Math.atan2(-dyp, dxp) * 180 / Math.PI;
       if (ev.shiftKey) ang = Math.round(ang / 15) * 15;
-      e.ang = Math.round(ang); atualizarCamposSelecao(); return;
+      e.ang = Math.round(ang);
+      if (!(ev.ctrlKey || ev.metaKey)) {
+        var v = Math.min(80, Math.round(velDaSeta(Math.hypot(dxp, dyp)) * 10) / 10);
+        if (v !== e.vel) { e.vel = v; E.ultimaVel = v; reconstruir(); } // nova escala de tempo antes do próximo passo
+      }
+      atualizarCamposSelecao(); return;
+    }
+    if (A && A.ponta) { // estica ou gira o traço pela extremidade
+      var et = E.elementos[E.sel], q1 = limitar(w[0], w[1]), o = A.ponta === 'p1' ? [et.x2, et.y2] : [et.x1, et.y1];
+      if (et.tipo === 'parede') q1 = encaixar(q1[0], q1[1]);
+      if (ev.shiftKey) q1 = prenderAngulo(o[0], o[1], q1[0], q1[1]);
+      if (Math.hypot(q1[0] - o[0], q1[1] - o[1]) < 1.5 * E.esc.dx) return;
+      if (A.ponta === 'p1') { et.x1 = q1[0]; et.y1 = q1[1]; } else { et.x2 = q1[0]; et.y2 = q1[1]; }
+      atualizarCamposSelecao(); return;
     }
     if (A && A.mover) { var el = E.elementos[E.sel]; mover(el, w[0] - A.x, w[1] - A.y); A.x = w[0]; A.y = w[1]; A.moveu = true; return; }
+    if (!A && E.ferramenta === 'selecionar') atualizarPonteiro(p, w, ev.target === tela);
     var d = E.desenho; if (!d) return;
     var q = limitar(w[0], w[1]);
     if (d.tipo === 'parede') q = encaixar(q[0], q[1]);
@@ -488,7 +577,8 @@
   });
   window.addEventListener('mouseup', function () {
     var A = E.arrasto; E.arrasto = null;
-    if (A && (A.seta || (A.mover && A.moveu))) { reconstruir(); montarPainel(); return; }
+    if (A && (A.seta || A.ponta)) tela.style.cursor = 'default';
+    if (A && (A.seta || A.ponta || (A.mover && A.moveu))) { reconstruir(); montarPainel(); return; }
     if (A && A.mover && !A.moveu) {
       if (A.alternar) { var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return; } // clique no item já selecionado: abre/fecha
       E.historico.pop();
@@ -527,6 +617,13 @@
     if (ev.key === 'Enter' && E.poligono) { fecharPoligono(); return; }
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && E.sel >= 0) { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); ev.preventDefault(); return; }
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { desfazer(); ev.preventDefault(); return; }
+    var ef = E.elementos[E.sel];
+    if (ef && ef.tipo === 'fonte' && /^[\[\]+=\-]$/.test(ev.key)) { // [ e ] giram 5°; + e - mudam a velocidade em 0,5 m/s
+      guardarHistorico();
+      if (ev.key === '[') ef.ang = normAng(ef.ang + 5); else if (ev.key === ']') ef.ang = normAng(ef.ang - 5);
+      else { ef.vel = Math.max(0, Math.min(80, Math.round((ef.vel + (ev.key === '-' ? -0.5 : 0.5)) * 10) / 10)); E.ultimaVel = ef.vel; reconstruir(); }
+      atualizarCamposSelecao(); ev.preventDefault(); return;
+    }
     if (ev.key === ' ') { alternarPlay(); ev.preventDefault(); return; }
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     FERRAMENTAS.forEach(function (f) { if (f && f[2].toLowerCase() === ev.key.toLowerCase()) escolherFerramenta(f[0]); });
@@ -667,19 +764,8 @@
         onclick: function () { guardarHistorico(true); e.fechada = !e.fechada; r(); montarPainel(); } })]));
       box.appendChild(el('div', { class: 'nota', texto: 'Dica: clicar de novo no item já selecionado também abre e fecha.' }));
     }
-    if (e.tipo === 'fonte') {
-      box.appendChild(campoNum('Velocidade', e.vel, 0, 80, 0.1, 'm/s', function (v) { e.vel = Math.max(0, v); E.ultimaVel = e.vel; r(); }, { dec: 1 }));
-      box.appendChild(refSel.ang = campoNum('Direção (0° = direita, anti-horário)', e.ang, -180, 180, 1, '°', function (v) { e.ang = v; }, { dec: 0 }));
-      box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Inverter direção', onclick: function () { guardarHistorico(true); e.ang = ((e.ang + 360) % 360) - 180; atualizarCamposSelecao(); } })]));
-      box.appendChild(campoNum('Formato: jato (0°) até difuso (80°)', e.espalhamento || 0, 0, 80, 1, '°', function (v) { e.espalhamento = v; }, { dec: 0 }));
-      box.appendChild(el('div', { class: 'nota', texto: 'Perfil de velocidade na saída' }));
-      box.appendChild(chips([['uniforme', 'Uniforme'], ['parabolico', 'Parabólico (duto)'], ['atmosferico', 'Vento atmosférico']], e.perfil, function (v) { guardarHistorico(true); e.perfil = v; }));
-      box.appendChild(campoTemp(e));
-      box.appendChild(campoNum('Turbulência na saída', (e.turb || 0) * 100, 0, 30, 1, '%', function (v) { e.turb = v / 100; r(); }, { dec: 0 }));
-      box.appendChild(campoNum('Rajadas (amplitude)', (e.rajada || 0) * 100, 0, 60, 1, '%', function (v) { e.rajada = v / 100; r(); }, { dec: 0 }));
-      box.appendChild(campoNum('Oscilação da direção', e.giro || 0, 0, 90, 1, '°', function (v) { e.giro = v; }, { dec: 0 }));
-      box.appendChild(campoNum('Período das rajadas e oscilação', e.periodo || 4, 0.2, 30, 0.1, 's', function (v) { e.periodo = Math.max(0.05, v); }, { dec: 1 }));
-    } else if (e.tipo === 'abertura') {
+    if (e.tipo === 'fonte') montarPainelFonte(box, e, r);
+    if (e.tipo === 'abertura') {
       box.appendChild(el('div', { class: 'nota', texto: 'Na abertura a pressão é a ambiente e o ar entra ou sai livremente conforme o escoamento.' }));
     } else if (e.tipo === 'parede' || e.tipo === 'vao') {
       box.appendChild(campoNum(e.tipo === 'vao' ? 'Largura do corte' : 'Espessura', e.esp, E.esc.dx, Math.max(0.5, E.cfg.largura * 0.05), E.esc.dx / 4, 'm', function (v) { e.esp = v; r(); }, { dec: 3 }));
@@ -731,9 +817,96 @@
     ]));
     montarSonda();
   }
+  function definirCampo(c, v, dec, unid) { if (!c) return; c._rg.value = v; c._num.value = +v.toFixed(dec); c._saida.textContent = fmt(v, dec) + ' ' + unid; }
   function atualizarCamposSelecao() {
-    var e = E.elementos[E.sel]; if (!e || !refSel.ang) return;
-    refSel.ang._rg.value = e.ang; refSel.ang._num.value = e.ang; refSel.ang._saida.textContent = fmt(e.ang, 0) + ' °';
+    var e = E.elementos[E.sel]; if (!e || e.tipo !== 'fonte' || !refSel.ang) return;
+    e.ang = normAng(e.ang);
+    definirCampo(refSel.ang, e.ang, 0, '°'); definirCampo(refSel.vel, e.vel, 1, 'm/s');
+    var g = geometriaSaida(e); definirCampo(refSel.comp, g.L, 2, 'm');
+    refSel.descr.textContent = descreverDirecao(e.ang);
+    if (refSel.dial) refSel.dial.atualizar();
+    var q = vazaoSaida(e);
+    refSel.info.innerHTML = '<span>Inclinação em relação à perpendicular</span><span>' + fmt(Math.abs(g.incl), 0) + '°</span>' +
+      '<span>Componente perpendicular da velocidade</span><span>' + fmt(e.vel * Math.cos(g.incl * Math.PI / 180), 2) + ' m/s</span>' +
+      '<span>Vazão por metro de profundidade</span><span>' + fmt(q, 3) + ' m²/s</span><span></span><span>' + fmt(q * 3600, 0) + ' m³/h por metro</span>';
+  }
+  /* Mostrador de direção: círculo com a seta da saída e o traço da saída ao fundo. Clique ou arraste para apontar. */
+  function mostradorDirecao(e) {
+    var NS = 'http://www.w3.org/2000/svg', T = 120, c = T / 2, R = 48;
+    function n(tag, a) { var x = document.createElementNS(NS, tag); for (var k in a) x.setAttribute(k, a[k]); return x; }
+    var svg = n('svg', { viewBox: '-16 0 ' + (T + 32) + ' ' + T, width: T + 32, height: T, class: 'mostrador' });
+    svg.appendChild(n('circle', { cx: c, cy: c, r: R, fill: '#0c1017', stroke: '#2a3343', 'stroke-width': 1.5 }));
+    for (var a = 0; a < 360; a += 45) { var ra = a * Math.PI / 180; svg.appendChild(n('line', { x1: c + (R - 5) * Math.cos(ra), y1: c - (R - 5) * Math.sin(ra), x2: c + R * Math.cos(ra), y2: c - R * Math.sin(ra), stroke: '#5b6678', 'stroke-width': 1.5 })); }
+    [['0°', c + R + 7, c + 4, 'start'], ['90°', c, c - R - 4, 'middle'], ['180°', c - R - 7, c + 4, 'end'], ['-90°', c, c + R + 12, 'middle']].forEach(function (t) {
+      var x = n('text', { x: t[1], y: t[2], 'text-anchor': t[3], fill: '#9aa4b2', 'font-size': 9 }); x.textContent = t[0]; svg.appendChild(x);
+    });
+    var traco = n('line', { stroke: '#4fe39a', 'stroke-opacity': 0.35, 'stroke-width': 5, 'stroke-linecap': 'round' });
+    var perp = n('line', { stroke: '#ffffff', 'stroke-opacity': 0.35, 'stroke-width': 1.2, 'stroke-dasharray': '3 3' });
+    var haste = n('line', { stroke: '#4fe39a', 'stroke-width': 3, 'stroke-linecap': 'round' });
+    var cabeca = n('polygon', { fill: '#4fe39a' });
+    [traco, perp, haste, cabeca].forEach(function (x) { svg.appendChild(x); });
+    function atualizar() {
+      var g = geometriaSaida(e), aS = (g.normal + 90) * Math.PI / 180, an = g.normal * Math.PI / 180, ar = e.ang * Math.PI / 180, L = R - 8;
+      traco.setAttribute('x1', c - 26 * Math.cos(aS)); traco.setAttribute('y1', c + 26 * Math.sin(aS)); traco.setAttribute('x2', c + 26 * Math.cos(aS)); traco.setAttribute('y2', c - 26 * Math.sin(aS));
+      perp.setAttribute('x1', c); perp.setAttribute('y1', c); perp.setAttribute('x2', c + L * Math.cos(an)); perp.setAttribute('y2', c - L * Math.sin(an));
+      var ex = c + L * Math.cos(ar), ey = c - L * Math.sin(ar);
+      haste.setAttribute('x1', c); haste.setAttribute('y1', c); haste.setAttribute('x2', ex - 6 * Math.cos(ar)); haste.setAttribute('y2', ey + 6 * Math.sin(ar));
+      cabeca.setAttribute('points', [[ex + 2 * Math.cos(ar), ey - 2 * Math.sin(ar)], [ex - 10 * Math.cos(ar - 0.45), ey + 10 * Math.sin(ar - 0.45)], [ex - 10 * Math.cos(ar + 0.45), ey + 10 * Math.sin(ar + 0.45)]].map(function (q) { return q.join(','); }).join(' '));
+    }
+    function apontar(ev) {
+      var b = svg.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * (T + 32) - 16 - c, y = (ev.clientY - b.top) / b.height * T - c;
+      if (Math.hypot(x, y) < 4) return;
+      var a = Math.atan2(-y, x) * 180 / Math.PI; if (ev.shiftKey) a = Math.round(a / 15) * 15;
+      e.ang = Math.round(a); atualizarCamposSelecao();
+    }
+    svg.addEventListener('pointerdown', function (ev) { guardarHistorico(true); svg.setPointerCapture(ev.pointerId); apontar(ev); ev.preventDefault(); });
+    svg.addEventListener('pointermove', function (ev) { if (svg.hasPointerCapture(ev.pointerId)) apontar(ev); });
+    svg.atualizar = atualizar; atualizar();
+    return svg;
+  }
+  function montarPainelFonte(box, e, r) {
+    var mudouVel = function (v) { e.vel = Math.max(0, v); E.ultimaVel = e.vel; r(); atualizarCamposSelecao(); };
+    box.appendChild(refSel.vel = campoNum('Velocidade do ar na saída', e.vel, 0, 80, 0.1, 'm/s', mudouVel, { dec: 1 }));
+    box.appendChild(el('div', { class: 'nota', texto: 'Escala de Beaufort (OMM): brisa leve 1,6 a 3,3 m/s; brisa moderada 5,5 a 7,9 m/s; ventania 17,2 a 20,7 m/s.' }));
+
+    box.appendChild(el('div', { class: 'subtitulo', texto: 'Direção e sentido' }));
+    var grade = el('div', { class: 'rosa' });
+    [[135, '\u2196'], [90, '\u2191'], [45, '\u2197'], [180, '\u2190'], null, [0, '\u2192'], [-135, '\u2199'], [-90, '\u2193'], [-45, '\u2198']].forEach(function (d) {
+      if (!d) { grade.appendChild(el('span')); return; }
+      grade.appendChild(el('button', { texto: d[1], title: d[0] + '°', onclick: function () { guardarHistorico(true); e.ang = d[0]; atualizarCamposSelecao(); } }));
+    });
+    refSel.dial = mostradorDirecao(e);
+    box.appendChild(el('div', { class: 'linha direcao' }, [refSel.dial, grade]));
+    box.appendChild(refSel.descr = el('div', { class: 'descricao' }));
+    box.appendChild(el('div', { class: 'linha' }, [
+      el('button', { texto: 'Perpendicular à saída', title: 'Aponta o ar na perpendicular ao traço, do lado para onde ele já aponta', onclick: function () { guardarHistorico(true); e.ang = Math.round(geometriaSaida(e).normal); atualizarCamposSelecao(); } }),
+      el('button', { texto: 'Inverter sentido', title: 'Gira a direção em 180°', onclick: function () { guardarHistorico(true); e.ang = normAng(e.ang + 180); atualizarCamposSelecao(); } })
+    ]));
+    box.appendChild(refSel.ang = campoNum('Ângulo (0° = direita, 90° = para cima)', e.ang, -180, 180, 1, '°', function (v) { e.ang = v; atualizarCamposSelecao(); }, { dec: 0 }));
+
+    box.appendChild(el('div', { class: 'subtitulo', texto: 'Tamanho e vazão' }));
+    box.appendChild(refSel.comp = campoNum('Comprimento da saída', geometriaSaida(e).L, 1.5 * E.esc.dx, Math.max(E.cfg.largura, E.cfg.altura), E.esc.dx / 4, 'm', function (v) {
+      var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2, k = Math.max(1.5 * E.esc.dx, v) / L / 2;
+      var ux = (e.x2 - e.x1) * k, uy = (e.y2 - e.y1) * k; e.x1 = mx - ux; e.y1 = my - uy; e.x2 = mx + ux; e.y2 = my + uy; r(); atualizarCamposSelecao();
+    }, { dec: 2 }));
+    box.appendChild(refSel.info = el('div', { class: 'grandezas' }));
+    box.appendChild(el('div', { class: 'nota', texto: 'Simulação em 2D: a vazão vale para cada metro de profundidade fora do plano. Considera o perfil e o leque do difusor, sem rajadas nem turbulência.' }));
+
+    box.appendChild(el('div', { class: 'subtitulo', texto: 'Forma do jato' }));
+    box.appendChild(campoNum('Abertura do leque: jato (0°) até difuso (80°)', e.espalhamento || 0, 0, 80, 1, '°', function (v) { e.espalhamento = v; atualizarCamposSelecao(); }, { dec: 0 }));
+    box.appendChild(el('div', { class: 'nota', texto: 'Perfil de velocidade ao longo da saída' }));
+    box.appendChild(chips([['uniforme', 'Uniforme'], ['parabolico', 'Parabólico (duto)'], ['atmosferico', 'Vento atmosférico']], e.perfil, function (v) { guardarHistorico(true); e.perfil = v; atualizarCamposSelecao(); }));
+    box.appendChild(campoTemp(e));
+
+    var var_ = el('details', { class: 'interno' }, [el('summary', { texto: 'Variação no tempo' })]);
+    if ((e.turb || 0) + (e.rajada || 0) + (e.giro || 0) > 0) var_.open = true;
+    var_.appendChild(campoNum('Turbulência na saída', (e.turb || 0) * 100, 0, 30, 1, '%', function (v) { e.turb = v / 100; r(); }, { dec: 0 }));
+    var_.appendChild(campoNum('Rajadas (amplitude)', (e.rajada || 0) * 100, 0, 60, 1, '%', function (v) { e.rajada = v / 100; r(); }, { dec: 0 }));
+    var_.appendChild(campoNum('Oscilação da direção', e.giro || 0, 0, 90, 1, '°', function (v) { e.giro = v; }, { dec: 0 }));
+    var_.appendChild(campoNum('Período das rajadas e oscilação', e.periodo || 4, 0.2, 30, 0.1, 's', function (v) { e.periodo = Math.max(0.05, v); }, { dec: 1 }));
+    box.appendChild(var_);
+    box.appendChild(el('div', { class: 'nota', texto: 'Na tela: arraste a ponta da seta (direção e velocidade) ou os quadrados das pontas (tamanho). Teclado: [ e ] giram 5°, + e - mudam 0,5 m/s.' }));
+    atualizarCamposSelecao();
   }
   function atualizarForca() {
     var box = refSel.forca, e = E.elementos[E.sel]; if (!box || !e) return;
@@ -958,7 +1131,7 @@
     if (f === 'importar' || f === 'importarPerfil') { E.modoImport = f === 'importar' ? 'planta' : 'perfil'; $('arqPlanta').click(); return; }
     E.ferramenta = f; E.poligono = null; E.desenho = null;
     Array.prototype.forEach.call($('ferramentas').querySelectorAll('button'), function (b) { b.classList.toggle('ativo', b.dataset.f === f); });
-    $('dica').textContent = DICAS[f] || '';
+    $('dica').textContent = DICAS[f] || ''; E._dica = null;
     tela.style.cursor = f === 'selecionar' ? 'default' : 'crosshair';
   }
   function montarFerramentas() {
