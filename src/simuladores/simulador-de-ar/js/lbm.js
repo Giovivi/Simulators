@@ -20,6 +20,8 @@ var LBM = (function () {
   // D2Q5 para temperatura (c_s^2 = 1/3 com w0 = 1/3)
   var TW = [1 / 3, 1 / 6, 1 / 6, 1 / 6, 1 / 6];
 
+  var U2_MAX = 0.12; // limite de |u|^2 em unidades de rede (|u| ~ 0,35; Mach de rede ~ 0,6)
+
   var FLUIDO = 0, SOLIDO = 1, FONTE = 2, ABERTURA = 3;
 
   function Solver(nx, ny) {
@@ -40,6 +42,10 @@ var LBM = (function () {
     this.termico = true;
     this.forcas = new Float64Array(2 * 512); // força acumulada por elemento (troca de momento)
     this.passos = 0; this.instavel = false;
+    /* Limitador de velocidade: se |u|^2 passar de U2_MAX na colisão, u é reescalado para |u|^2 = U2_MAX.
+     * corte[i] guarda o número do último passo em que a célula i foi limitada (0 = nunca);
+     * cortesPasso é quantas células foram limitadas no último passo. */
+    this.corte = new Int32Array(N); this.cortesPasso = 0;
     this.bordas = { cima: false, baixo: false, esquerda: false, direita: false }; // true = livre (desliza)
     this.reiniciar();
   }
@@ -51,7 +57,7 @@ var LBM = (function () {
       for (var k = 0; k < 9; k++) f[k * N + i] = 0; // repouso: f_k = w_k, desvio nulo
       for (k = 0; k < 5; k++) h[k * N + i] = 0;
     }
-    this.passos = 0; this.instavel = false;
+    this.passos = 0; this.instavel = false; this.corte.fill(0); this.cortesPasso = 0;
   };
 
   /* Recalcula, para cada célula e direção, de onde vem a população no passo de propagação.
@@ -95,7 +101,7 @@ var LBM = (function () {
   function gerarNucleo() {
     var L = [], k;
     L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas;');
-    L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false;');
+    L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false,CO=s.corte,pc=s.passos+1,nc=0;');
     L.push('var omP0=1/tau0,omM0=1/(lam/(tau0-0.5)+0.5);');
     L.push('for(var i=0;i<N;i++){var t=tipo[i];');
     L.push('if(t!==0){if(t===2){UX[i]=FU[i]*rampa;UY[i]=FV[i]*rampa;rho[i]=1;TT[i]=FT[i];}continue;}');
@@ -127,7 +133,8 @@ var LBM = (function () {
     }
     L.push('Ti=h0+h1+h2+h3+h4;}');
     L.push('var Fy=termico?-gb*Ti:0;var u=jx/r,v=(jy+0.5*Fy)/r;');
-    L.push('var uu=u*u+v*v;if(uu>0.12){var sc=Math.sqrt(0.12/uu);u*=sc;v*=sc;uu=0.12;}');
+    // limitador de segurança (Mach de rede ~0,6): a colisão deixa de conservar quantidade de movimento na célula
+    L.push('var uu=u*u+v*v;if(uu>' + U2_MAX + '){var sc=Math.sqrt(' + U2_MAX + '/uu);u*=sc;v*=sc;uu=' + U2_MAX + ';nc++;CO[i]=pc;}');
     L.push('rho[i]=r;UX[i]=u;UY[i]=v;TT[i]=Ti;var eu;');
     for (k = 0; k < 9; k++) {
       var eu2 = (EX[k] ? (EX[k] > 0 ? '+u' : '-u') : '') + (EY[k] ? (EY[k] > 0 ? '+v' : '-v') : '');
@@ -151,6 +158,7 @@ var LBM = (function () {
     L.push('if(termico){var a3=3*' + TW[1] + '*Ti;var c0=' + TW[0] + '*Ti,c1=' + TW[1] + '*Ti;');
     L.push('hn[i]=h0-omT*(h0-c0);hn[N+i]=h1-omT*(h1-c1-a3*u);hn[2*N+i]=h2-omT*(h2-c1-a3*v);hn[3*N+i]=h3-omT*(h3-c1+a3*u);hn[4*N+i]=h4-omT*(h4-c1+a3*v);}');
     L.push('}');
+    L.push('s.cortesPasso=nc;');
     L.push('return instavel;');
     return new Function('s', 'rampa', L.join('\n'));
   }
@@ -166,6 +174,6 @@ var LBM = (function () {
 
   Solver.prototype.zerarForcas = function () { this.forcas.fill(0); };
 
-  return { Solver: Solver, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
+  return { Solver: Solver, U2_MAX: U2_MAX, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
 })();
 if (typeof module !== 'undefined') module.exports = LBM;
