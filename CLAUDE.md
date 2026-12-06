@@ -40,7 +40,7 @@ Requisitos para compilar: Node.js, Rust e as dependências de sistema do Tauri (
 
 ## Verificação
 
-- Depois de mudar o núcleo numérico (por exemplo `src/simuladores/simulador-de-ar/js/lbm.js`), rode `npm run validar` e compare com a tabela do `LEIAME.md`. Resultado atual: C_D,max = 3,33, C_L,max = 1,04, St = 0,297.
+- Depois de mudar o núcleo numérico (por exemplo `src/simuladores/simulador-de-ar/js/lbm.js`), rode `npm run validar` e compare com a tabela do `LEIAME.md`. Resultado atual (contorno curvo): C_D,max = 3,27, C_L,max = 0,97, St = 0,298.
 - Depois de mudar a interface, abra o aplicativo (`npm run dev`) e confira a tela inicial, a abertura do simulador e que todos os cenários carregam sem erros. Para teste rápido sem compilar, sirva `src/` com um servidor local e abra no navegador; nesse modo `Plataforma.salvar` baixa o arquivo em vez de abrir a janela do sistema.
 
 ## Fluxo de trabalho

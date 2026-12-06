@@ -78,11 +78,12 @@ A temperatura usa uma segunda distribuição com 5 velocidades e equilíbrio $g_
 
 ### 2.5 Condições de contorno
 
-Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
+Todas atuam no link entre uma célula de fluido e a vizinha de contorno. Nas paredes e obstáculos, a posição da superfície ao longo do link é levada em conta (contornos curvos, abaixo); nas demais, a superfície fica no meio do link:
 
 | Elemento | Condição | Referência |
 |---|---|---|
-| Parede, obstáculo | bounce-back: $f_k = f_{\bar k}$ (não deslizamento) | Ladd (1994); Ziegler (1993) |
+| Parede, obstáculo | bounce-back interpolado (não deslizamento na posição real da superfície) | Bouzidi, Firdaouss e Lallemand (2001) |
+| Parede sem posição conhecida | bounce-back no meio do link: $f_k = f_{\bar k}$ | Ladd (1994); Ziegler (1993) |
 | Saída de ar (fonte) | bounce-back de parede em movimento: $f_k = f_{\bar k} + 6w_k\rho_0\,\mathbf e_k\cdot\mathbf u_w$ | Ladd (1994) |
 | Abertura | anti-bounce-back de pressão: $f_k = -f_{\bar k} + 2w_k\rho_w[1 + \tfrac92(\mathbf e_k\cdot\mathbf u)^2 - \tfrac32\mathbf u^2]$, com $\rho_w = 1$ | Krüger et al. (2017), sec. 5.3 |
 | Borda livre | reflexão especular (desliza sem atrito), para imitar campo aberto | |
@@ -90,6 +91,14 @@ Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
 | Parede isolada | bounce-back de $g$ (fluxo de calor nulo) | |
 
 Uma saída de ar desenhada no meio do ar funciona como um ventilador fino: empurra o ar de um lado para o outro. Uma saída encostada numa parede funciona como insuflamento. Uma faixa de saída de ar ao longo do chão, na direção do vento, faz o papel de chão móvel (estrada), como no cenário de túnel de vento.
+
+**Contornos curvos.** O bounce-back simples coloca a parede sempre no meio do link, de modo que uma superfície curva ou inclinada vira uma escada de degraus de uma célula. O bounce-back interpolado linear de Bouzidi, Firdaouss e Lallemand (2001) usa a fração $q \in (0, 1]$ do link entre o centro da célula de fluido $\mathbf x_f$ e a superfície. Para a população que volta da parede na direção $k$ ($\bar k$ é a direção que aponta para a parede, $f^*$ é o valor após a colisão):
+
+$$f_k(\mathbf x_f, t+1) = \begin{cases} 2q\,f^*_{\bar k}(\mathbf x_f) + (1 - 2q)\,f^*_{\bar k}(\mathbf x_f + \mathbf e_k), & q < \tfrac12,\\[4pt] \dfrac{1}{2q}\,f^*_{\bar k}(\mathbf x_f) + \Big(1 - \dfrac{1}{2q}\Big)\,f^*_{k}(\mathbf x_f), & q \ge \tfrac12 .\end{cases}$$
+
+Com $q = \tfrac12$ as duas fórmulas voltam ao bounce-back simples. Os coeficientes ficam entre 0 e 1, então o esquema não amplifica perturbações. O erro de posição da parede passa de primeira para segunda ordem em $\Delta x$ em superfícies curvas (Bouzidi et al., 2001; Krüger et al., 2017, cap. 11). A interpolação não conserva massa exatamente, o que não pesa em escoamentos abertos como os dos cenários.
+
+O valor de $q$ é calculado ao montar a grade, por bisseção ao longo de cada link, com o mesmo teste de ocupação da rasterização. Por isso vale para todos os sólidos: círculos, retângulos arredondados, polígonos, traços à mão livre e silhuetas importadas (nestas, a superfície é a borda da imagem na resolução em que foi importada). Quando não há como interpolar, o link volta ao meio do link: se o centro da célula de fluido está dentro de um sólido (vão aberto numa parede) ou se $q < \tfrac12$ e a segunda célula de fluido $\mathbf x_f + \mathbf e_k$ não existe (frestas de uma célula). Saídas de ar, aberturas e a temperatura continuam no meio do link. A opção pode ser desligada no painel do fluido para comparar com a escada.
 
 **Controle na interface.** A direção é o ângulo $\theta$ da velocidade imposta, medido no sentido anti-horário a partir do eixo $x$ (0° para a direita, 90° para cima). Ela é independente da orientação do traço: a saída pode soprar inclinada. A seta na tela tem comprimento $\ell = \ell_0 + k\log_2(1 + U)$, com $U$ em m/s, uma escala apenas visual que permite ajustar de brisa a vendaval arrastando a ponta; o valor exato aparece no rótulo e no painel. O painel mostra a inclinação $\varphi$ em relação à perpendicular do traço, a componente perpendicular $U\cos\varphi$ e a vazão volumétrica por metro de profundidade,
 
@@ -109,7 +118,9 @@ que é a definição usual de vazão através de uma superfície (White, 2011, c
 
 A força sobre cada obstáculo é calculada pela troca de quantidade de movimento nos links de contorno (Ladd, 1994; Mei et al., 2002):
 
-$$\mathbf F = \sum_{\text{links}} 2 f_{\bar k}\,\mathbf e_{\bar k} .$$
+$$\mathbf F = \sum_{\text{links}} \mathbf e_{\bar k}\left[f^*_{\bar k}(\mathbf x_f) + f_k(\mathbf x_f, t+1)\right] ,$$
+
+em que a soma percorre os links entre fluido e obstáculo, $f^*_{\bar k}$ é a população que sai do fluido em direção à parede e $f_k$ a que volta dela. No bounce-back simples as duas são iguais e o termo vira $2f_{\bar k}\mathbf e_{\bar k}$; com contornos curvos, $f_k$ vem da interpolação (Mei et al., 2002).
 
 O resultado é dado por metro de profundidade (N/m). Os coeficientes são $C_D = 2F_x/(\rho U^2 L)$ e $C_L = 2F_y/(\rho U^2 L)$. Para um obstáculo selecionado, $L$ é a sua altura projetada; para o total, é o comprimento característico do painel.
 
@@ -149,19 +160,23 @@ O caso 2D-2 de Schäfer e Turek (1996) é um cilindro de diâmetro $D = 0{,}1$ m
 node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8
 ```
 
-| Grandeza | Simulador (440 × 82 células, D = 20 células) | Referência |
-|---|---|---|
-| $C_{D,max}$ | 3,33 | 3,22 a 3,24 |
-| $C_{L,max}$ | 1,04 | 0,99 a 1,01 |
-| Strouhal $St = fD/U$ | 0,297 | 0,295 a 0,305 |
+O terceiro argumento escolhe o contorno: `curvo` (padrão) ou `degraus`. Resultados com 8 s de simulação:
 
-O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam cerca de 3 a 4 % acima, um desvio esperado para o bounce-back em escada, que representa a superfície curva com degraus de uma célula (Mei et al., 2002). Com 660 células na largura, o resultado é praticamente o mesmo ($C_{D,max} = 3{,}35$, $St = 0{,}298$).
+| Grandeza | Curvo, D = 20 células (440 × 82) | Degraus, D = 20 células | Curvo, D = 30 células (660 × 123) | Degraus, D = 30 células | Referência |
+|---|---|---|---|---|---|
+| $C_{D,max}$ | 3,27 | 3,33 | 3,24 | 3,32 | 3,22 a 3,24 |
+| $C_{L,max}$ | 0,97 | 1,04 | 0,97 | 1,03 | 0,99 a 1,01 |
+| Strouhal $St = fD/U$ | 0,298 | 0,297 | 0,300 | 0,298 | 0,295 a 0,305 |
+
+Com degraus, $C_{D,max}$ fica cerca de 3 % acima da referência e não melhora ao refinar a grade, um desvio típico da superfície em escada (Mei et al., 2002). Com contornos curvos, o erro de $C_{D,max}$ cai para 1 % com D = 20 células e entra na faixa de referência com D = 30. O Strouhal fica dentro da faixa nos dois casos.
+
+$C_{L,max}$ fica cerca de 3 % abaixo da referência com contornos curvos e também não muda ao refinar, o que indica outra fonte de erro além da geometria. Uma candidata é a compressibilidade artificial: com a velocidade de rede reduzida à metade (Mach de rede 0,07), $C_{L,max}$ sobe para 0,98 e $C_{D,max}$ cai para 3,25 com D = 20 células. A boa concordância de $C_{L,max}$ com degraus vinha, provavelmente, em parte de erros que se compensavam.
 
 ## 5. Limitações
 
 1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte central de um carro ignora o ar que passa pelas laterais. Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
 2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
-3. **Geometria em escada.** As paredes curvas e diagonais são aproximadas por células. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais.
+3. **Geometria.** A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas detalhes menores que cerca de duas células continuam mal resolvidos. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
@@ -169,6 +184,7 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 
 ## 6. Referências
 
+- Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
