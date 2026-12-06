@@ -1,0 +1,21 @@
+# Sistema operacional
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editores
+.vscode/
+.idea/
+*.swp
+*~
+
+# Node.js (scripts de validação)
+node_modules/
+npm-debug.log*
+
+# Saídas geradas pelos simuladores (exportações locais)
+*.csv
+saidas/
+
+# Configuração local do Claude Code
+.claude/settings.local.json

@@ -1,0 +1,200 @@
+/* Cena: elementos vetoriais em metros (x para a direita, y para baixo) e
+ * conversão para a grade do LBM (rasterização) e para unidades de rede. */
+var Cena = (function () {
+  'use strict';
+  var U_REDE = 0.08; // velocidade de rede para a maior velocidade de referência (Mach de rede 0,14)
+  var TAU_MIN = 0.51; // padrão para o escoamento; um cenário pode pedir menos (cfg.tauMin) com LES ligado
+  var TAUT_MIN = 0.51; // temperatura (D2Q5 instável perto de 0,5 com advecção)
+
+  function distSeg(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, t = L2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / L2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var qx = x1 + t * dx - px, qy = y1 + t * dy - py;
+    return { d: Math.sqrt(qx * qx + qy * qy), t: t };
+  }
+  function dentroPoligono(px, py, pts) {
+    var c = false;
+    for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      var xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if (((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi)) c = !c;
+    }
+    return c;
+  }
+  // teste de ocupação de um ponto por um elemento sólido
+  function ocupa(e, x, y, dx) {
+    switch (e.tipo) {
+      case 'circulo': var a = x - e.cx, b = y - e.cy; return a * a + b * b <= e.r * e.r;
+      case 'retangulo':
+        var c = Math.cos(-e.rot * Math.PI / 180), s = Math.sin(-e.rot * Math.PI / 180), lx = x - e.cx, ly = y - e.cy;
+        var rx = lx * c - ly * s, ry = lx * s + ly * c, rr = Math.min(e.raioCanto || 0, e.w / 2, e.h / 2);
+        var qx = Math.abs(rx) - (e.w / 2 - rr), qy = Math.abs(ry) - (e.h / 2 - rr);
+        if (qx > rr || qy > rr) return false;
+        if (qx <= 0 || qy <= 0) return true;
+        return qx * qx + qy * qy <= rr * rr;
+      case 'parede': return distSeg(x, y, e.x1, e.y1, e.x2, e.y2).d <= Math.max(e.esp / 2, 0.75 * dx); // mínimo de ~1,5 célula: evita vazamento diagonal
+      case 'poligono': return e.inverter ? !dentroPoligono(x, y, e.pts) : dentroPoligono(x, y, e.pts);
+      case 'pincel':
+        for (var i = 0; i < e.pts.length; i++) {
+          var p = e.pts[i], q = e.pts[Math.min(i + 1, e.pts.length - 1)];
+          if (distSeg(x, y, p[0], p[1], q[0], q[1]).d <= e.raio) return true;
+        }
+        return false;
+      case 'mascara': // planta importada: grade booleana própria
+        var mx = Math.floor((x - e.x0) / e.esc), my = Math.floor((y - e.y0) / e.esc);
+        return mx >= 0 && my >= 0 && mx < e.mw && my < e.mh && e.dados[my * e.mw + mx] === 1;
+    }
+    return false;
+  }
+  var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1 };
+
+  /* Escalas: dx (m), dt (s), conversões. */
+  function escalas(cfg, elementos, fator) {
+    var nx = cfg.nx, dx = cfg.largura / nx, ny = Math.max(8, Math.round(cfg.altura / dx));
+    var Umax = 0;
+    elementos.forEach(function (e) { if (e.tipo === 'fonte' && !e.fechada) Umax = Math.max(Umax, e.vel * (1 + (e.rajada || 0)) * (1 + 3 * (e.turb || 0))); });
+    if (Umax <= 0) Umax = cfg.uRef || 1;
+    var dt = dx * U_REDE * (fator || 1) / Umax;
+    var nuRede = cfg.nu * dt / (dx * dx);
+    var tau = 3 * nuRede + 0.5, limitado = false;
+    var tmin = cfg.tauMin || TAU_MIN;
+    if (tau < tmin) { tau = tmin; limitado = true; }
+    var nuEf = (tau - 0.5) / 3 * dx * dx / dt;
+    var alfaRede = cfg.alfa * dt / (dx * dx), tauT = 3 * alfaRede + 0.5;
+    if (tauT < TAUT_MIN) tauT = TAUT_MIN;
+    var g = cfg.gravidade ? 9.81 : 0;
+    var gBeta = g * (1 / (cfg.T0 + 273.15)) * dt * dt / dx; // aceleração de rede por kelvin
+    return { nx: nx, ny: ny, dx: dx, dt: dt, Umax: Umax, cv: dx / dt, tau: tau, tauT: tauT, limitado: limitado, nuEf: nuEf, gBeta: gBeta };
+  }
+
+  /* Rasteriza elementos na grade do solver. */
+  function rasterizar(sol, elementos, esc, cfg) {
+    var nx = sol.nx, ny = sol.ny, dx = esc.dx, N = sol.N;
+    sol.tipo.fill(0); sol.dono.fill(-1); sol.Tfixa.fill(0); sol.fu.fill(0); sol.fv.fill(0); sol.fT.fill(0);
+    var aviso = { semSaida: true, fontes: 0 }, entradas = [];
+    elementos.forEach(function (e, id) {
+      if (!SOLIDOS[e.tipo]) return;
+      var bb = caixa(e, dx);
+      var x0 = Math.max(0, Math.floor(bb[0] / dx) - 1), x1 = Math.min(nx - 1, Math.ceil(bb[2] / dx) + 1);
+      var y0 = Math.max(0, Math.floor(bb[1] / dx) - 1), y1 = Math.min(ny - 1, Math.ceil(bb[3] / dx) + 1);
+      for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+        if (ocupa(e, (x + 0.5) * dx, (y + 0.5) * dx, dx)) {
+          var i = y * nx + x; sol.tipo[i] = LBM.SOLIDO; sol.dono[i] = id;
+          if (e.temp != null && e.temp !== '' && !isNaN(e.temp)) { sol.Tfixa[i] = 1; sol.fT[i] = e.temp - cfg.T0; }
+        }
+      }
+    });
+    elementos.forEach(function (e) { // vãos (portas e janelas): removem sólido ao longo do traço
+      if (e.tipo !== 'vao' || e.fechada) return;
+      var bb = caixa(e, dx);
+      for (var y = Math.max(0, Math.floor(bb[1] / dx)); y <= Math.min(ny - 1, Math.ceil(bb[3] / dx)); y++)
+        for (var x = Math.max(0, Math.floor(bb[0] / dx)); x <= Math.min(nx - 1, Math.ceil(bb[2] / dx)); x++)
+          if (distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2).d <= Math.max(e.esp / 2, 0.75 * dx)) {
+            var i = y * nx + x; sol.tipo[i] = 0; sol.dono[i] = -1; sol.Tfixa[i] = 0;
+          }
+    });
+    elementos.forEach(function (e) {
+      if (e.tipo !== 'fonte' && e.tipo !== 'abertura') return;
+      if (e.fechada) return; // janela ou saída fechada: vira parede (borda) ou some
+      if (e.tipo === 'abertura') aviso.semSaida = false; else aviso.fontes++;
+      var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), n = Math.max(2, Math.ceil(L / dx * 3));
+      var meia = 0.75 * dx;
+      var bb = [Math.min(e.x1, e.x2) - dx, Math.min(e.y1, e.y2) - dx, Math.max(e.x1, e.x2) + dx, Math.max(e.y1, e.y2) + dx];
+      for (var y = Math.max(0, Math.floor(bb[1] / dx)); y <= Math.min(ny - 1, Math.ceil(bb[3] / dx)); y++)
+        for (var x = Math.max(0, Math.floor(bb[0] / dx)); x <= Math.min(nx - 1, Math.ceil(bb[2] / dx)); x++) {
+          var ds = distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2);
+          if (ds.d > meia) continue;
+          var i = y * nx + x;
+          if (e.tipo === 'abertura') { sol.tipo[i] = LBM.ABERTURA; sol.dono[i] = -1; continue; }
+          sol.tipo[i] = LBM.FONTE; sol.dono[i] = -1;
+          // entrada de vento numa borda do domínio (direção apontando para dentro): recebe camada absorvente
+          var a = e.ang * Math.PI / 180, cxv = Math.cos(a), cyv = -Math.sin(a);
+          if ((x === 0 && cxv > 0.5) || (x === nx - 1 && cxv < -0.5) || (y === 0 && cyv > 0.5) || (y === ny - 1 && cyv < -0.5)) entradas.push(i);
+          sol.fT[i] = (e.temp != null ? e.temp : cfg.T0) - cfg.T0;
+        }
+    });
+    // camada absorvente: viscosidade cresce perto das aberturas e das entradas de vento nas bordas para amortecer vórtices e ondas de pressão
+    // que chegam à fronteira (evita reflexões e instabilidade com refluxo)
+    sol.esponja.fill(0);
+    var fila = [], dist = new Int16Array(N).fill(-1), LE = 14;
+    for (var i0 = 0; i0 < N; i0++) if (sol.tipo[i0] === LBM.ABERTURA) { dist[i0] = 0; fila.push(i0); }
+    entradas.forEach(function (j) { if (dist[j] < 0) { dist[j] = 0; fila.push(j); } });
+    for (var q = 0; q < fila.length; q++) {
+      var c = fila[q], cx = c % nx, cy = (c / nx) | 0, dc = dist[c];
+      if (dc >= LE) continue;
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
+        var xx = cx + d[0], yy = cy + d[1]; if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) return;
+        var j = yy * nx + xx; if (dist[j] >= 0 || sol.tipo[j] === LBM.SOLIDO) return;
+        dist[j] = dc + 1; fila.push(j);
+      });
+    }
+    for (i0 = 0; i0 < N; i0++) if (dist[i0] > 0) { var z = 1 - dist[i0] / LE; sol.esponja[i0] = 0.25 * z * z; }
+    var b = cfg.bordas || {};
+    sol.bordas = { cima: b.cima === 'livre', baixo: b.baixo === 'livre', esquerda: b.esquerda === 'livre', direita: b.direita === 'livre' };
+    sol.montarVizinhanca();
+    return aviso;
+  }
+
+  /* Atualiza velocidades impostas pelas fontes (chamado a cada passo: rajadas, turbulência, difusor). */
+  function atualizarFontes(sol, elementos, esc, tempo) {
+    var nx = sol.nx, ny = sol.ny, dx = esc.dx, k = 1 / esc.cv;
+    elementos.forEach(function (e) {
+      if (e.tipo !== 'fonte' || e.fechada) return;
+      var mod = 1 + (e.rajada || 0) * Math.sin(2 * Math.PI * tempo / Math.max(0.05, e.periodo || 4));
+      var ang0 = e.ang + (e.giro || 0) * Math.sin(2 * Math.PI * tempo / Math.max(0.05, e.periodo || 4));
+      var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+      if (e.turb) { // fases evoluem com escala de tempo ~ 0,5 m / velocidade
+        if (!e._fases) Object.defineProperty(e, '_fases', { value: [Math.random(), Math.random(), Math.random()], enumerable: false, writable: true });
+        var passo = Math.sqrt(esc.dt * e.vel / 0.5) * 0.5;
+        for (var m0 = 0; m0 < 3; m0++) e._fases[m0] += passo * (Math.random() * 2 - 1);
+      }
+      var bb = [Math.min(e.x1, e.x2) - dx, Math.min(e.y1, e.y2) - dx, Math.max(e.x1, e.x2) + dx, Math.max(e.y1, e.y2) + dx];
+      for (var y = Math.max(0, Math.floor(bb[1] / dx)); y <= Math.min(ny - 1, Math.ceil(bb[3] / dx)); y++)
+        for (var x = Math.max(0, Math.floor(bb[0] / dx)); x <= Math.min(nx - 1, Math.ceil(bb[2] / dx)); x++) {
+          var i = y * nx + x; if (sol.tipo[i] !== LBM.FONTE) continue;
+          var ds = distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2);
+          if (ds.d > 0.75 * dx) continue;
+          var s = ds.t, perfil = 1;
+          if (e.perfil === 'parabolico') perfil = 4 * s * (1 - s);
+          else if (e.perfil === 'atmosferico') { // lei de potência u(z) = U (z/zref)^a ; z medido do chão (fundo do domínio)
+            var z = Math.max(0.01, (ny - y - 0.5) * dx); perfil = Math.pow(z / Math.max(0.1, e.zref || 10), 0.15);
+          }
+          // difusor: direção varia ao longo da abertura de -espalhamento a +espalhamento
+          var am = ang0 * Math.PI / 180, txm = e.x2 - e.x1, tym = -(e.y2 - e.y1);
+          var sg = (Math.cos(am) * tym - Math.sin(am) * txm) >= 0 ? 1 : -1; // gira para o lado da extremidade 2: abre em leque
+          var ang = ang0 + sg * (e.espalhamento || 0) * (2 * s - 1);
+          // turbulência: flutuação suave no espaço e no tempo (3 modos com fases em passeio aleatório)
+          var ft = 0;
+          if (e.turb) { var fs = e._fases; for (var m = 0; m < 3; m++) ft += Math.sin(2 * Math.PI * ((m + 1) * s * L / 0.5 + fs[m])) / 1.7; }
+          var U = e.vel * mod * perfil * (1 + (e.turb || 0) * ft);
+          var a = ang * Math.PI / 180;
+          sol.fu[i] = U * Math.cos(a) * k; sol.fv[i] = -U * Math.sin(a) * k; // ângulo matemático (anti-horário), y da grade para baixo
+        }
+    });
+  }
+
+  function caixa(e, dx) {
+    switch (e.tipo) {
+      case 'circulo': return [e.cx - e.r, e.cy - e.r, e.cx + e.r, e.cy + e.r];
+      case 'retangulo': var R = Math.hypot(e.w, e.h) / 2; return [e.cx - R, e.cy - R, e.cx + R, e.cy + R];
+      case 'parede': case 'fonte': case 'abertura': case 'vao':
+        var m = (e.esp || 0) / 2 + dx; return [Math.min(e.x1, e.x2) - m, Math.min(e.y1, e.y2) - m, Math.max(e.x1, e.x2) + m, Math.max(e.y1, e.y2) + m];
+      case 'poligono': case 'pincel':
+        if (e.inverter) return [-1e9, -1e9, 1e9, 1e9];
+        var b = [1e9, 1e9, -1e9, -1e9], r = e.raio || 0;
+        e.pts.forEach(function (p) { b[0] = Math.min(b[0], p[0] - r); b[1] = Math.min(b[1], p[1] - r); b[2] = Math.max(b[2], p[0] + r); b[3] = Math.max(b[3], p[1] + r); });
+        return b;
+      case 'mascara': return [e.x0, e.y0, e.x0 + e.mw * e.esc, e.y0 + e.mh * e.esc];
+      case 'sonda': return [e.x, e.y, e.x, e.y];
+    }
+    return [0, 0, 0, 0];
+  }
+  // dimensão transversal ao escoamento (para coeficientes)
+  function alturaProjetada(e) { var b = caixa(e, 0); return b[3] - b[1]; }
+
+  // passos da rampa de partida das fontes: alguns tempos de travessia acústica do domínio (c_s = 1/sqrt(3))
+  function passosRampa(sol) { return Math.round(4 * Math.sqrt(3) * Math.max(sol.nx, sol.ny)); }
+
+  return { passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
+    alturaProjetada: alturaProjetada, SOLIDOS: SOLIDOS, U_REDE: U_REDE, TAU_MIN: TAU_MIN };
+})();
+if (typeof module !== 'undefined') module.exports = Cena;

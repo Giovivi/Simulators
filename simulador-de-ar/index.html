@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de ar (Lattice Boltzmann)</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<header>
+  <h1>Simulador de ar</h1>
+  <label class="cenario">Cenário <select id="selCenario"></select></label>
+  <div class="grupo">
+    <button id="btPlay" title="Pausar ou continuar (barra de espaço)">Pausar</button>
+    <button id="btPasso" title="Avança um quadro">Passo</button>
+    <button id="btReiniciar" title="Zera o escoamento e mantém a geometria">Reiniciar ar</button>
+    <button id="btDesfazer" title="Desfazer (Ctrl+Z)">Desfazer</button>
+  </div>
+  <div class="grupo">
+    <button id="btSalvar">Salvar cena</button>
+    <button id="btAbrir">Abrir cena</button>
+    <button id="btPNG">Imagem</button>
+    <button id="btCSV">Dados CSV</button>
+    <button id="btAjuda">Ajuda</button>
+  </div>
+  <input type="file" id="arqCena" accept=".json,application/json" hidden>
+  <input type="file" id="arqPlanta" accept="image/*" hidden>
+</header>
+
+<main>
+  <nav id="ferramentas"></nav>
+  <section id="palco">
+    <canvas id="tela"></canvas>
+    <div id="aviso" class="aviso" hidden></div>
+    <div id="barraCores"><span id="cbMin"></span><canvas id="cbCanvas" width="256" height="10"></canvas><span id="cbMax"></span><span id="cbNome"></span></div>
+    <div id="dica"></div>
+  </section>
+  <aside id="painel">
+    <details open id="secElemento"><summary>Elemento selecionado</summary><div id="propElemento"></div></details>
+    <details open><summary>Visualização</summary><div id="propVisual"></div></details>
+    <details open><summary>Grandezas</summary><div id="grandezas" class="grandezas"></div></details>
+    <details open id="secSonda"><summary>Sonda</summary><div id="propSonda"></div><canvas id="grafico" width="300" height="130"></canvas></details>
+    <details><summary>Fluido e domínio</summary><div id="propFluido"></div></details>
+  </aside>
+</main>
+
+<div id="ajuda" class="modal" hidden>
+  <div class="caixa">
+    <h2>Como usar</h2>
+    <p><b>Saída de ar</b>: arraste um traço onde o ar sai (parede, painel, teto, janela). A seta verde mostra a direção; com a ferramenta Selecionar, arraste a ponta da seta para mudar a direção. No painel você ajusta velocidade, temperatura, jato ou difuso, perfil, rajadas e turbulência.</p>
+    <p><b>Abertura</b>: traço por onde o ar pode sair do ambiente (pressão ambiente). As bordas do domínio são paredes: sem abertura, o ar não tem por onde sair.</p>
+    <p><b>Obstáculos</b>: parede (com encaixe nas pontas), vão de porta ou janela (abre passagem numa parede), círculo, retângulo (gira e arredonda), polígono (clique nos vértices e feche com duplo clique ou Enter) e desenho livre. Qualquer obstáculo pode ter temperatura fixa (aquecido ou resfriado).</p>
+    <p><b>Planta</b>: em Importar planta, escolha uma imagem; ela fica de fundo e os traços escuros e grossos viram paredes. Informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
+    <p><b>Veículo</b>: em Importar veículo, escolha uma silhueta escura sobre fundo claro e informe o comprimento. O túnel de vento calcula C<sub>D</sub> e C<sub>L</sub> (corte 2D). Use Guardar para comparar e Ver comparação para pôr resultados lado a lado.</p>
+    <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>
+    <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
+    <button id="btFecharAjuda">Fechar</button>
+  </div>
+</div>
+
+<div id="comparar" class="modal" hidden>
+  <div class="caixa larga">
+    <h2>Comparação</h2>
+    <div id="listaComparar"></div>
+    <div class="linha"><button id="btFecharComparar">Fechar</button><button id="btLimparComparar">Limpar</button></div>
+  </div>
+</div>
+
+<script src="js/lbm.js"></script>
+<script src="js/cena.js"></script>
+<script src="js/cenarios.js"></script>
+<script src="js/visual.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,972 @@
+/* Interface do simulador: ferramentas de desenho, painel de propriedades, laço de simulação e desenho. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var tela = $('tela'), ctx = tela.getContext('2d');
+  var fundo = document.createElement('canvas'), fctx = fundo.getContext('2d');   // campo na resolução da grade
+  var rastro = document.createElement('canvas'), rctx = rastro.getContext('2d'); // rastros das partículas
+  var dpr = window.devicePixelRatio || 1;
+
+  var E = {
+    cfg: null, elementos: [], esc: null, sol: null, img: null,
+    sel: -1, ferramenta: 'selecionar', rodando: true, tempo: 0, quadro: 0,
+    campo: 'velocidade', particulas: true, linhas: false, vetores: false, media: false,
+    escalaFixa: false, faixa: [0, 1], faixaFixa: [0, 1],
+    passosQuadro: 'auto', passosPorSeg: 0,
+    vista: { s: 1, ox: 0, oy: 0 }, historico: [], ultimoHist: 0,
+    desenho: null, arrasto: null, poligono: null,
+    buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
+    forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: []
+  };
+
+  var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
+    poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', sonda: 'Sonda' };
+
+  var ICONES = {
+    selecionar: '<path d="M6 3l12 9-5 1 3 7-3 1-3-7-4 4z"/>',
+    fonte: '<path d="M4 5v14" stroke-width="3"/><path d="M8 12h10m-4-4l4 4-4 4" fill="none"/>',
+    abertura: '<path d="M20 5v14" stroke-dasharray="3 2" stroke-width="3"/><path d="M4 12h10m-4-4l4 4-4 4" fill="none"/>',
+    parede: '<path d="M4 18L20 6" stroke-width="4"/>',
+    vao: '<path d="M3 12h6m6 0h6" stroke-width="4"/><path d="M9 12a6 6 0 0 1 6-6" fill="none"/>',
+    circulo: '<circle cx="12" cy="12" r="7"/>',
+    retangulo: '<rect x="5" y="7" width="14" height="10" rx="3" transform="rotate(-15 12 12)"/>',
+    poligono: '<path d="M5 18l3-11 8-2 4 8-6 6z"/>',
+    pincel: '<path d="M4 17c3-6 6 2 9-4s5-5 7-4" fill="none" stroke-width="3"/>',
+    sonda: '<circle cx="12" cy="12" r="3"/><path d="M12 3v5m0 8v5M3 12h5m8 0h5" fill="none"/>',
+    borracha: '<path d="M8 19h11M5 14l8-8 6 6-6 6H9z"/>',
+    importar: '<path d="M4 4h16v16H4z" fill="none"/><path d="M4 12h7v8M11 4v5h9" fill="none"/>',
+    importarPerfil: '<path d="M2 16h20v-3l-3-1-3-4H8l-3 4-3 1z" fill="none"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>'
+  };
+  var FERRAMENTAS = [
+    ['selecionar', 'Selecionar', 'V'], null, ['fonte', 'Saída de ar', 'F'], ['abertura', 'Abertura', 'A'], null,
+    ['parede', 'Parede', 'P'], ['vao', 'Vão', 'O'], ['circulo', 'Círculo', 'C'], ['retangulo', 'Retângulo', 'R'],
+    ['poligono', 'Polígono', 'G'], ['pincel', 'Desenho livre', 'D'], null, ['sonda', 'Sonda', 'S'], ['borracha', 'Apagar', 'E'], null,
+    ['importar', 'Importar planta', 'I'], ['importarPerfil', 'Importar veículo', 'K']
+  ];
+  var DICAS = {
+    selecionar: 'Clique para selecionar e arraste para mover. Na saída de ar, arraste a ponta da seta para mudar a direção.',
+    fonte: 'Arraste um traço onde o ar sai. A direção começa apontando para dentro do ambiente.',
+    abertura: 'Arraste um traço por onde o ar pode sair do ambiente (pressão ambiente).',
+    parede: 'Arraste para criar a parede. As pontas se encaixam em paredes existentes. Shift prende o ângulo.',
+    vao: 'Arraste sobre uma parede para abrir uma porta ou janela.',
+    circulo: 'Arraste do centro para fora.', retangulo: 'Arraste de um canto ao outro. Gire e arredonde no painel.',
+    poligono: 'Clique nos vértices. Feche com duplo clique, Enter ou clicando no primeiro ponto. Esc cancela.',
+    pincel: 'Arraste para desenhar um obstáculo à mão livre.', sonda: 'Clique para medir velocidade, pressão e temperatura no ponto.',
+    borracha: 'Clique num elemento para apagá-lo.'
+  };
+
+  // ---------------- utilidades ----------------
+  function fmt(v, d) { if (v == null || !isFinite(v)) return '–'; var a = Math.abs(v); if (a !== 0 && (a < 1e-3 || a >= 1e5)) return v.toExponential(2).replace('.', ','); return v.toFixed(d == null ? 2 : d).replace('.', ','); }
+  function clonar(o) { return JSON.parse(JSON.stringify(o)); }
+  function serializar() {
+    return JSON.stringify({ versao: 1, cfg: E.cfg, elementos: E.elementos.map(function (e) {
+      if (e.tipo !== 'mascara') return e;
+      var c = {}; for (var k in e) if (k !== 'dados') c[k] = e[k]; c.rle = rle(e.dados); return c;
+    }) });
+  }
+  function desserializar(txt) {
+    var o = JSON.parse(txt);
+    o.elementos.forEach(function (e) { if (e.tipo === 'mascara' && e.rle) { e.dados = derle(e.rle, e.mw * e.mh); delete e.rle; } });
+    return o;
+  }
+  function rle(a) { var r = [], v = a[0], n = 0; for (var i = 0; i < a.length; i++) { if (a[i] === v) n++; else { r.push(n); v = a[i]; n = 1; } } r.push(n); return { inicio: a[0], runs: r }; }
+  function derle(o, N) { var a = new Uint8Array(N), v = o.inicio, p = 0; o.runs.forEach(function (n) { a.fill(v, p, p + n); p += n; v = 1 - v; }); return a; }
+  function guardarHistorico(forcar) {
+    var agora = performance.now();
+    if (!forcar && agora - E.ultimoHist < 800) return;
+    E.ultimoHist = agora; E.historico.push(serializar()); if (E.historico.length > 60) E.historico.shift();
+  }
+  function desfazer() {
+    if (!E.historico.length) return;
+    var o = desserializar(E.historico.pop()); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(); montarPainel();
+  }
+  function avisar(txt, info) { var a = $('aviso'); if (!txt) { a.hidden = true; return; } a.hidden = false; a.textContent = txt; a.className = 'aviso' + (info ? ' info' : ''); }
+
+  // ---------------- vista ----------------
+  function ajustarTela() {
+    var r = tela.getBoundingClientRect();
+    tela.width = Math.max(10, Math.round(r.width * dpr)); tela.height = Math.max(10, Math.round(r.height * dpr));
+    rastro.width = tela.width; rastro.height = tela.height;
+  }
+  function enquadrar() {
+    var W = tela.width, H = tela.height, m = 20 * dpr;
+    var s = Math.min((W - 2 * m) / E.cfg.largura, (H - 2 * m) / E.cfg.altura);
+    E.vista.s = s; E.vista.ox = (W - E.cfg.largura * s) / 2; E.vista.oy = (H - E.cfg.altura * s) / 2;
+    rctx.clearRect(0, 0, rastro.width, rastro.height);
+  }
+  function paraTela(x, y) { return [E.vista.ox + x * E.vista.s, E.vista.oy + y * E.vista.s]; }
+  function paraMundo(px, py) { return [(px - E.vista.ox) / E.vista.s, (py - E.vista.oy) / E.vista.s]; }
+  function posMouse(ev) { var r = tela.getBoundingClientRect(); return [(ev.clientX - r.left) * dpr, (ev.clientY - r.top) * dpr]; }
+
+  // ---------------- simulação ----------------
+  function reconstruir(reiniciarFluxo) {
+    var cfg = E.cfg, esc = Cena.escalas(cfg, E.elementos, cfg.fatorU), sol = E.sol, novo = false;
+    if (!sol || sol.nx !== esc.nx || sol.ny !== esc.ny || reiniciarFluxo) {
+      sol = E.sol = new LBM.Solver(esc.nx, esc.ny); novo = true; E.tempo = 0;
+      if (cfg.Tinicial != null) sol.T.fill(cfg.Tinicial - cfg.T0);
+      if (cfg.perturbacao) for (var j = 0; j < sol.N; j++) sol.T[j] += cfg.perturbacao * (2 * Math.random() - 1);
+      if (cfg.Tinicial != null || cfg.perturbacao) for (var i = 0; i < sol.N; i++) for (var k = 0; k < 5; k++) sol.h[k * sol.N + i] = [1 / 3, 1 / 6, 1 / 6, 1 / 6, 1 / 6][k] * sol.T[i];
+      E.buf = new Float32Array(sol.N); E.img = fctx.createImageData(esc.nx, esc.ny); fundo.width = esc.nx; fundo.height = esc.ny;
+      E.parts = new Visual.Particulas(Math.min(6000, Math.round(sol.N / 12)));
+    } else if (E.esc && Math.abs(E.esc.cv / esc.cv - 1) > 1e-9) {
+      reescalar(sol, E.esc.cv / esc.cv);
+    }
+    sol.tau0 = esc.tau; sol.tauT = esc.tauT; sol.les = !!cfg.les; sol.cs = cfg.cs || 0.18; sol.termico = !!cfg.termico; sol.gBeta = cfg.gravidade && cfg.termico ? esc.gBeta : 0;
+    E.esc = esc; E.rampa = Cena.passosRampa(sol);
+    var av = Cena.rasterizar(sol, E.elementos, esc, cfg);
+    E.fontesCel = []; for (i = 0; i < sol.N; i++) if (sol.tipo[i] === LBM.FONTE) E.fontesCel.push(i);
+    if (novo) for (i = 0; i < E.parts.n; i++) E.parts.renascer(sol, i, E.fontesCel);
+    zerarMedia(); E.linhasCache = null; E.forcasMed = {};
+    if (av.fontes && av.semSaida) avisar('Não há abertura: o ar não tem por onde sair e a pressão sobe. Use a ferramenta Abertura.', true); else avisar('');
+    if (novo) enquadrar();
+  }
+  // mantém o estado físico quando a escala de velocidade muda (nova velocidade máxima)
+  function reescalar(sol, r) {
+    var N = sol.N, W = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36], EX = [0, 1, 0, -1, 0, 1, -1, -1, 1], EY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+    for (var i = 0; i < N; i++) {
+      var u = sol.ux[i] * r, v = sol.uy[i] * r, rho = 1 + (sol.rho[i] - 1) * r * r, uu = u * u + v * v;
+      sol.ux[i] = u; sol.uy[i] = v; sol.rho[i] = rho;
+      for (var k = 0; k < 9; k++) { var eu = EX[k] * u + EY[k] * v; sol.f[k * N + i] = W[k] * rho * (1 + 3 * eu + 4.5 * eu * eu - 1.5 * uu); }
+    }
+  }
+  function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
+
+  function simular() {
+    var sol = E.sol, esc = E.esc, n = 0, t0 = performance.now();
+    var alvo = E.passosQuadro === 'auto' ? 1e9 : +E.passosQuadro, orc = E.passosQuadro === 'auto' ? 14 : 1e9;
+    sol.zerarForcas();
+    while (n < alvo && (performance.now() - t0) < orc) {
+      Cena.atualizarFontes(sol, E.elementos, esc, E.tempo);
+      sol.passo(Math.min(1, sol.passos / E.rampa));
+      E.tempo += esc.dt; n++;
+      if (sol.instavel) break;
+    }
+    if (sol.instavel) {
+      var ligouLES = !E.cfg.les, subiuTau = !ligouLES && E.cfg.tauMin && E.cfg.tauMin < Cena.TAU_MIN;
+      E.cfg.les = true; if (subiuTau) E.cfg.tauMin = Cena.TAU_MIN;
+      reconstruir(true);
+      if (subiuTau) avisar('A simulação ficou instável e foi reiniciada com viscosidade numérica um pouco maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + ').', true);
+      else if (ligouLES) { montarPainelFluido(); avisar('A simulação ficou instável e foi reiniciada com o modelo de turbulência (LES) ligado, necessário para esse Reynolds nesta resolução.', true); }
+      else { E.rodando = false; atualizarBotaoPlay(); avisar('A simulação ficou instável (velocidade alta demais para a resolução). Reduza a velocidade ou aumente a resolução. O ar foi reiniciado.'); }
+      return 0;
+    }
+    // forças médias por passo (média móvel exponencial)
+    for (var id = 0; id < E.elementos.length; id++) {
+      var fx = sol.forcas[2 * id] / n, fy = sol.forcas[2 * id + 1] / n;
+      if (fx === 0 && fy === 0) continue;
+      var m = E.forcasMed[id] || (E.forcasMed[id] = [fx, fy]);
+      m[0] += 0.1 * (fx - m[0]); m[1] += 0.1 * (fy - m[1]);
+    }
+    if (E.media) { var s = E.somas; for (var i = 0; i < sol.N; i++) { s.ux[i] += sol.ux[i]; s.uy[i] += sol.uy[i]; s.rho[i] += sol.rho[i]; s.T[i] += sol.T[i]; } E.nMedia++; }
+    var dtw = (performance.now() - t0) / 1000; E.passosPorSeg = E.passosPorSeg * 0.9 + 0.1 * (n / Math.max(dtw, 1e-3));
+    if (E.parts && E.particulas) E.parts.avancar(fonteDados(), n, E.fontesCel);
+    registrarSondas();
+    return n;
+  }
+  /* Controle automático do passo de tempo: se a velocidade local (em unidades de rede) passar de 0,17
+   * (Mach de rede ~0,3), o passo de tempo físico é reduzido. Isso acontece quando o escoamento acelera
+   * muito acima da velocidade das saídas de ar (contornos de obstáculos, vãos estreitos, vórtices). */
+  function adaptarPasso() {
+    var sol = E.sol, m = 0;
+    for (var i = 0; i < sol.N; i += 2) if (sol.tipo[i] === 0) { var q = sol.ux[i] * sol.ux[i] + sol.uy[i] * sol.uy[i]; if (q > m) m = q; }
+    m = Math.sqrt(m);
+    var f = E.cfg.fatorU || 1;
+    if (m > 0.17 && f > 0.15) {
+      E.cfg.fatorU = f * 0.75; reconstruir();
+      avisar('O ar acelerou bastante em algum ponto; o passo de tempo foi reduzido automaticamente para manter a precisão (fator ' + fmt(E.cfg.fatorU, 2) + ').', true);
+    }
+  }
+  // campo exibido: instantâneo ou média no tempo
+  function fonteDados() {
+    var sol = E.sol;
+    if (!E.media || E.nMedia < 1) return sol;
+    var N = sol.N, s = E.somas, k = 1 / E.nMedia;
+    if (!E._med || E._med.N !== N) E._med = { nx: sol.nx, ny: sol.ny, N: N, tipo: sol.tipo, ux: new Float32Array(N), uy: new Float32Array(N), rho: new Float32Array(N), T: new Float32Array(N) };
+    var M = E._med; M.tipo = sol.tipo;
+    for (var i = 0; i < N; i++) { M.ux[i] = s.ux[i] * k; M.uy[i] = s.uy[i] * k; M.rho[i] = s.rho[i] * k; M.T[i] = s.T[i] * k; }
+    return M;
+  }
+
+  // ---------------- sondas ----------------
+  function valorEm(F, x, y) {
+    var esc = E.esc, cx = x / esc.dx, cy = y / esc.dx, i = Math.floor(cy) * F.nx + Math.floor(cx);
+    if (cx < 0 || cy < 0 || cx >= F.nx || cy >= F.ny) return null;
+    var u = Visual.amostrar(F, cx, cy), rhoAr = 101325 / (287.05 * (E.cfg.T0 + 273.15));
+    return { u: u[0] * esc.cv, v: -u[1] * esc.cv, mod: Math.hypot(u[0], u[1]) * esc.cv, p: (F.rho[i] - 1) * rhoAr * esc.cv * esc.cv / 3, T: F.T[i] + E.cfg.T0, solido: F.tipo[i] === 1 };
+  }
+  function registrarSondas() {
+    E.elementos.forEach(function (e, id) {
+      if (e.tipo !== 'sonda') return;
+      var v = valorEm(E.sol, e.x, e.y); if (!v) return;
+      var h = E.sondaHist[id] || (E.sondaHist[id] = []);
+      h.push([E.tempo, v]); if (h.length > 1500) h.shift();
+    });
+  }
+  function frequencia(h, chave) {
+    if (h.length < 40) return null;
+    var m = 0; h.forEach(function (p) { m += p[1][chave]; }); m /= h.length;
+    var cruz = [];
+    for (var i = 1; i < h.length; i++) { var a = h[i - 1][1][chave] - m, b = h[i][1][chave] - m; if (a < 0 && b >= 0) cruz.push(h[i - 1][0] + (h[i][0] - h[i - 1][0]) * (-a / (b - a))); }
+    if (cruz.length < 3) return null;
+    var dp = 0; h.forEach(function (p) { dp += Math.pow(p[1][chave] - m, 2); }); dp = Math.sqrt(dp / h.length);
+    var ref = chave === 'p' ? 1e-3 : chave === 'T' ? 0.02 : 0.01 * (E.cfg.uRefFixa ? E.cfg.uRef : E.esc.Umax);
+    if (dp < ref) return null; // sinal sem oscilação significativa
+    return (cruz.length - 1) / (cruz[cruz.length - 1] - cruz[0]);
+  }
+
+  // ---------------- desenho ----------------
+  function desenhar() {
+    var sol = E.sol, F = fonteDados(), esc = E.esc, inf = Visual.INFO[E.campo];
+    if (E.campo === 'temperatura' && !E.cfg.termico) E.campo = 'velocidade';
+    Visual.campo(E.campo, F, esc, E.cfg, E.buf);
+    if (E.escalaFixa) E.faixa = E.faixaFixa.slice();
+    else if (E.quadro % 8 === 0 || !E.faixaOk) { var fx = Visual.faixa(E.buf, E.campo); E.faixa = E.faixaOk ? [E.faixa[0] * 0.7 + fx[0] * 0.3, E.faixa[1] * 0.7 + fx[1] * 0.3] : fx; E.faixaOk = true; }
+    var paleta = E.campo === 'velocidade' ? (E.cfg.paleta || 'plasma') : inf.paleta, fundoImg = fundoPlanta();
+    Visual.pintar(E.img, E.buf, E.faixa[0], E.faixa[1], paleta, sol.tipo, !!fundoImg, E.cfg.tunel ? [250, 250, 250] : null);
+    fctx.putImageData(E.img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#0b0e13'; ctx.fillRect(0, 0, tela.width, tela.height);
+    var a = paraTela(0, 0), L = E.cfg.largura * E.vista.s, H = E.cfg.altura * E.vista.s;
+    ctx.imageSmoothingEnabled = true;
+    if (fundoImg) { // planta importada de fundo, mapa de cores semitransparente por cima
+      ctx.fillStyle = '#f4f1ea'; ctx.fillRect(a[0], a[1], L, H);
+      var m = fundoImg.e, p0 = paraTela(m.x0, m.y0); ctx.drawImage(fundoImg.img, p0[0], p0[1], m.mw * m.esc * E.vista.s, m.mh * m.esc * E.vista.s);
+      ctx.globalAlpha = E.alfaMapa; ctx.drawImage(fundo, a[0], a[1], L, H); ctx.globalAlpha = 1;
+    } else ctx.drawImage(fundo, a[0], a[1], L, H);
+    ctx.strokeStyle = '#5b6678'; ctx.lineWidth = 2 * dpr; ctx.strokeRect(a[0], a[1], L, H);
+    var k = esc.dx * E.vista.s; // pixels por célula
+    if (E.linhas) {
+      if (!E.linhasCache || (E.rodando && E.quadro % 20 === 0)) E.linhasCache = Visual.linhasCorrente(F, Math.max(3, Math.round(14 * dpr / k)));
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1 * dpr; ctx.beginPath();
+      E.linhasCache.forEach(function (l) { ctx.moveTo(a[0] + l[0] * k, a[1] + l[1] * k); for (var q = 2; q < l.length; q += 2) ctx.lineTo(a[0] + l[q] * k, a[1] + l[q + 1] * k); });
+      ctx.stroke();
+    }
+    if (E.vetores) desenharVetores(F, a, k);
+    if (E.particulas && E.parts) {
+      rctx.globalCompositeOperation = 'destination-out'; rctx.fillStyle = 'rgba(0,0,0,0.06)'; rctx.fillRect(0, 0, rastro.width, rastro.height);
+      rctx.globalCompositeOperation = 'source-over'; rctx.strokeStyle = 'rgba(255,255,255,0.85)'; rctx.lineWidth = 1.2 * dpr; rctx.beginPath();
+      var P = E.parts;
+      for (var i = 0; i < P.n; i++) { if (P.idade[i] < 1) continue; rctx.moveTo(a[0] + P.px[i] * k, a[1] + P.py[i] * k); rctx.lineTo(a[0] + P.x[i] * k + 0.3, a[1] + P.y[i] * k + 0.3); }
+      rctx.stroke(); ctx.drawImage(rastro, 0, 0);
+    }
+    desenharElementos();
+    desenharPrevia();
+    atualizarBarra(inf, paleta);
+    if (E.cfg.tunel) desenharCd();
+  }
+  function desenharVetores(F, a, k) {
+    var passo = Math.max(1, Math.round(26 * dpr / k)), umax = Cena.U_REDE, esc = E.esc;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.2 * dpr;
+    for (var y = passo / 2; y < F.ny; y += passo) for (var x = passo / 2; x < F.nx; x += passo) {
+      var i = (y | 0) * F.nx + (x | 0); if (F.tipo[i] === 1) continue;
+      var u = F.ux[i], v = F.uy[i], m = Math.hypot(u, v); if (m < umax * 0.02) continue;
+      var c = Math.min(1, m / umax) * passo * k * 0.9, px = a[0] + x * k, py = a[1] + y * k, ex = px + u / m * c, ey = py + v / m * c;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+      var an = Math.atan2(v, u), h = 4 * dpr; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - h * Math.cos(an - 0.5), ey - h * Math.sin(an - 0.5)); ctx.lineTo(ex - h * Math.cos(an + 0.5), ey - h * Math.sin(an + 0.5)); ctx.fill();
+    }
+  }
+  function seta(x, y, ang, L, cor) {
+    var a = ang * Math.PI / 180, ex = x + L * Math.cos(a), ey = y - L * Math.sin(a), h = 9 * dpr;
+    ctx.strokeStyle = cor; ctx.fillStyle = cor; ctx.lineWidth = 2.5 * dpr;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ex + 3 * dpr * Math.cos(a), ey - 3 * dpr * Math.sin(a)); ctx.lineTo(ex - h * Math.cos(a - 0.45), ey + h * Math.sin(a - 0.45)); ctx.lineTo(ex - h * Math.cos(a + 0.45), ey + h * Math.sin(a + 0.45)); ctx.fill();
+    return [ex, ey];
+  }
+  function pontaSeta(e) { var m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), a = e.ang * Math.PI / 180, L = 42 * dpr; return [m[0] + L * Math.cos(a), m[1] - L * Math.sin(a)]; }
+  function desenharElementos() {
+    var s = E.vista.s;
+    E.elementos.forEach(function (e, id) {
+      var sel = id === E.sel;
+      if (e.tipo === 'roda') {
+        var pr = paraTela(e.cx, e.cy), rr = e.r * s;
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = sel ? '#8fd3ff' : '#111'; ctx.lineWidth = Math.max(2, rr * 0.18);
+        ctx.beginPath(); ctx.arc(pr[0], pr[1], rr, 0, 7); ctx.fill(); ctx.stroke(); ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(pr[0], pr[1], rr * 0.55, 0, 7); ctx.stroke();
+        return;
+      }
+      if (e.tipo === 'fonte' || e.tipo === 'abertura' || e.tipo === 'vao') {
+        var p1 = paraTela(e.x1, e.y1), p2 = paraTela(e.x2, e.y2);
+        ctx.lineWidth = (sel ? 6 : 4) * dpr; ctx.setLineDash(e.tipo === 'fonte' && !e.fechada ? [] : [8 * dpr, 5 * dpr]);
+        ctx.strokeStyle = e.fechada ? '#8a8f99' : e.tipo === 'fonte' ? '#4fe39a' : e.tipo === 'abertura' ? '#f0b44c' : 'rgba(143,211,255,0.7)';
+        ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke(); ctx.setLineDash([]);
+        if (e.tipo === 'vao' || e.tipo === 'abertura' || e.fechada) {
+          var tx = e.fechada ? 'FECHADA' : 'ABERTA', mm = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2);
+          ctx.font = '600 ' + (11 * dpr) + 'px sans-serif'; var tw = ctx.measureText(tx).width + 10 * dpr;
+          ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fillRect(mm[0] - tw / 2, mm[1] - 9 * dpr, tw, 18 * dpr);
+          ctx.fillStyle = '#222'; ctx.fillText(tx, mm[0] - tw / 2 + 5 * dpr, mm[1] + 4 * dpr);
+        }
+        if (e.tipo === 'fonte' && !e.fechada) {
+          var m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), sp = e.espalhamento || 0;
+          if (sp > 2) { seta(m[0], m[1], e.ang + sp, 26 * dpr, 'rgba(79,227,154,0.6)'); seta(m[0], m[1], e.ang - sp, 26 * dpr, 'rgba(79,227,154,0.6)'); }
+          var pt = seta(m[0], m[1], e.ang, 42 * dpr, '#4fe39a');
+          if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(pt[0], pt[1], 7 * dpr, 0, 7); ctx.stroke(); }
+          ctx.fillStyle = '#4fe39a'; ctx.font = (11 * dpr) + 'px sans-serif';
+          ctx.fillText(fmt(e.vel, 1) + ' m/s' + (e.temp != null ? '  ' + fmt(e.temp, 0) + ' °C' : ''), m[0] + 8 * dpr, m[1] + 16 * dpr);
+        }
+      } else if (e.tipo === 'roda') {
+      box.appendChild(el('div', { class: 'nota', texto: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.' }));
+      box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
+    } else if (e.tipo === 'sonda') {
+        var p = paraTela(e.x, e.y);
+        ctx.strokeStyle = sel ? '#fff' : '#ffe08a'; ctx.lineWidth = 2 * dpr;
+        ctx.beginPath(); ctx.arc(p[0], p[1], 6 * dpr, 0, 7); ctx.moveTo(p[0] - 11 * dpr, p[1]); ctx.lineTo(p[0] + 11 * dpr, p[1]); ctx.moveTo(p[0], p[1] - 11 * dpr); ctx.lineTo(p[0], p[1] + 11 * dpr); ctx.stroke();
+        var v = valorEm(E.sol, e.x, e.y);
+        if (v) {
+          var txt = fmt(v.mod, 2) + ' m/s  ' + fmt(v.p, 2) + ' Pa' + (E.cfg.termico ? '  ' + fmt(v.T, 1) + ' °C' : '');
+          ctx.font = (11.5 * dpr) + 'px sans-serif'; var w = ctx.measureText(txt).width;
+          ctx.fillStyle = 'rgba(12,16,23,0.85)'; ctx.fillRect(p[0] + 10 * dpr, p[1] - 22 * dpr, w + 10 * dpr, 17 * dpr);
+          ctx.fillStyle = '#ffe08a'; ctx.fillText(txt, p[0] + 15 * dpr, p[1] - 9 * dpr);
+        }
+      } else if (E.cfg.tunel && (e.tipo === 'poligono' || e.tipo === 'retangulo' || e.tipo === 'circulo') && !sel) {
+        contorno(e, '#111', 1.6);
+      } else if (sel || e.temp != null) {
+        contorno(e, sel ? '#ffffff' : (e.temp > E.cfg.T0 ? '#ff8a65' : '#64b5f6'), sel ? 2 : 1.5);
+      }
+    });
+  }
+  function contorno(e, cor, lw) {
+    ctx.strokeStyle = cor; ctx.lineWidth = lw * dpr; ctx.setLineDash(lw > 1.8 ? [6 * dpr, 4 * dpr] : []); ctx.beginPath();
+    var s = E.vista.s, p;
+    if (e.tipo === 'circulo') { p = paraTela(e.cx, e.cy); ctx.arc(p[0], p[1], e.r * s, 0, 7); }
+    else if (e.tipo === 'retangulo') {
+      p = paraTela(e.cx, e.cy); ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(-e.rot * Math.PI / 180);
+      var w = e.w * s, h = e.h * s, r = Math.min((e.raioCanto || 0) * s, w / 2, h / 2);
+      if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, r); else ctx.rect(-w / 2, -h / 2, w, h);
+      ctx.restore();
+    } else if (e.tipo === 'parede') { var a = paraTela(e.x1, e.y1), b = paraTela(e.x2, e.y2); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+    else if (e.tipo === 'poligono' || e.tipo === 'pincel') { e.pts.forEach(function (q, i) { p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); if (e.tipo === 'poligono') ctx.closePath(); }
+    else if (e.tipo === 'mascara') { p = paraTela(e.x0, e.y0); ctx.rect(p[0], p[1], e.mw * e.esc * s, e.mh * e.esc * s); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  function desenharPrevia() {
+    var d = E.desenho;
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
+    if (d) {
+      var a = paraTela(d.x0, d.y0), b = paraTela(d.x1, d.y1);
+      ctx.beginPath();
+      if (d.tipo === 'circulo') ctx.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, 7);
+      else if (d.tipo === 'retangulo') ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      else if (d.tipo === 'pincel') d.pts.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+      else { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
+      ctx.stroke();
+      if (d.tipo === 'parede' || d.tipo === 'fonte' || d.tipo === 'abertura' || d.tipo === 'vao') {
+        var L = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), ang = Math.atan2(-(d.y1 - d.y0), d.x1 - d.x0) * 180 / Math.PI;
+        ctx.fillStyle = '#fff'; ctx.font = (11 * dpr) + 'px sans-serif'; ctx.fillText(fmt(L, 2) + ' m  ' + fmt(ang, 0) + '°', b[0] + 10 * dpr, b[1] - 8 * dpr);
+      }
+    }
+    if (E.poligono) {
+      ctx.beginPath(); E.poligono.pts.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+      if (E.poligono.mouse) { var m = paraTela(E.poligono.mouse[0], E.poligono.mouse[1]); ctx.lineTo(m[0], m[1]); }
+      ctx.stroke();
+      var p0 = paraTela(E.poligono.pts[0][0], E.poligono.pts[0][1]); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(p0[0], p0[1], 6 * dpr, 0, 7); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  function atualizarBarra(inf, paleta) {
+    if (E._barraPaleta !== paleta) { Visual.barra($('cbCanvas'), paleta); E._barraPaleta = paleta; }
+    $('cbMin').textContent = fmt(E.faixa[0], 2); $('cbMax').textContent = fmt(E.faixa[1], 2) + ' ' + inf.unidade;
+    $('cbNome').textContent = inf.rotulo + (E.media ? ' (média no tempo)' : '');
+  }
+
+  function fundoPlanta() {
+    for (var i = 0; i < E.elementos.length; i++) {
+      var e = E.elementos[i];
+      if (e.tipo === 'mascara' && e.fundo) {
+        if (!e._img) { var im = new Image(); im.src = e.fundo; Object.defineProperty(e, '_img', { value: im, enumerable: false, writable: true }); }
+        if (e._img.complete && e._img.naturalWidth) return { e: e, img: e._img };
+      }
+    }
+    return null;
+  }
+  // arrasto e sustentação somando todos os obstáculos sólidos (coeficientes com U e L de referência)
+  function coefTotais() {
+    var fx = 0, fy = 0, tem = false, esc = E.esc;
+    E.elementos.forEach(function (e, id) { var f = E.forcasMed[id]; if (f && Cena.SOLIDOS[e.tipo]) { fx += f[0]; fy += f[1]; tem = true; } });
+    if (!tem) return null;
+    var U = (E.cfg.uRefFixa ? E.cfg.uRef : esc.Umax) / esc.cv, L = E.cfg.Lc / esc.dx;
+    return { cd: 2 * fx / (U * U * L), cl: -2 * fy / (U * U * L) };
+  }
+  function desenharCd() {
+    var c = coefTotais(); if (!c) return;
+    var Uref = E.cfg.uRefFixa ? E.cfg.uRef : E.esc.Umax, trans = E.tempo < 3 * E.cfg.largura / Uref;
+    var t1 = 'C_D = ' + fmt(c.cd, 3) + (trans ? '  (estabilizando)' : ''), t2 = 'C_L = ' + fmt(c.cl, 3) + '   (2D, L = ' + fmt(E.cfg.Lc, 2) + ' m)';
+    ctx.font = '600 ' + (20 * dpr) + 'px sans-serif'; var w = Math.max(ctx.measureText(t1).width, 0); ctx.font = (13 * dpr) + 'px sans-serif'; w = Math.max(w, ctx.measureText(t2).width);
+    var a = paraTela(0, 0), x = Math.max(8 * dpr, a[0] + 8 * dpr), y = Math.max(8 * dpr, a[1] + 8 * dpr);
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(x, y, w + 20 * dpr, 52 * dpr);
+    ctx.fillStyle = '#111'; ctx.font = '600 ' + (20 * dpr) + 'px sans-serif'; ctx.fillText(t1, x + 10 * dpr, y + 24 * dpr);
+    ctx.font = (13 * dpr) + 'px sans-serif'; ctx.fillText(t2, x + 10 * dpr, y + 43 * dpr);
+  }
+
+  // ---------------- interação ----------------
+  function largParedePadrao() { return Math.max(2.2 * E.esc.dx, E.cfg.largura * 0.008); }
+  function encaixar(x, y) {
+    var melhor = null, lim = 12 * dpr / E.vista.s;
+    E.elementos.forEach(function (e) {
+      if (e.tipo !== 'parede') return;
+      [[e.x1, e.y1], [e.x2, e.y2]].forEach(function (p) { var d = Math.hypot(p[0] - x, p[1] - y); if (d < lim) { lim = d; melhor = p; } });
+    });
+    return melhor ? melhor.slice() : [x, y];
+  }
+  function prenderAngulo(x0, y0, x, y) {
+    var L = Math.hypot(x - x0, y - y0), a = Math.atan2(y - y0, x - x0), q = Math.PI / 12; a = Math.round(a / q) * q;
+    return [x0 + L * Math.cos(a), y0 + L * Math.sin(a)];
+  }
+  function limitar(x, y) { return [Math.max(0, Math.min(E.cfg.largura, x)), Math.max(0, Math.min(E.cfg.altura, y))]; }
+
+  function acertar(x, y) {
+    var tol = 8 * dpr / E.vista.s;
+    for (var id = E.elementos.length - 1; id >= 0; id--) {
+      var e = E.elementos[id];
+      if (e.tipo === 'sonda') { if (Math.hypot(e.x - x, e.y - y) < tol * 1.5) return id; continue; }
+      if (e.tipo === 'roda') { if (Math.hypot(e.cx - x, e.cy - y) < e.r) return id; continue; }
+      if (e.tipo === 'fonte' || e.tipo === 'abertura' || e.tipo === 'vao' || e.tipo === 'parede') {
+        if (Cena.distSeg(x, y, e.x1, e.y1, e.x2, e.y2).d <= Math.max((e.esp || 0) / 2, tol)) return id; continue;
+      }
+      if (e.tipo === 'poligono' && e.inverter) continue;
+      if (Cena.ocupa(e, x, y, E.esc.dx)) return id;
+    }
+    for (id = E.elementos.length - 1; id >= 0; id--) { e = E.elementos[id]; if (e.tipo === 'poligono' && e.inverter && Cena.ocupa(e, x, y, E.esc.dx)) return id; }
+    return -1;
+  }
+  function mover(e, dx, dy) {
+    if ('x1' in e) { e.x1 += dx; e.x2 += dx; e.y1 += dy; e.y2 += dy; }
+    if ('cx' in e) { e.cx += dx; e.cy += dy; }
+    if (e.tipo === 'sonda') { e.x += dx; e.y += dy; }
+    if (e.pts) e.pts.forEach(function (p) { p[0] += dx; p[1] += dy; });
+    if (e.tipo === 'mascara') { e.x0 += dx; e.y0 += dy; }
+  }
+  function angParaDentro(x1, y1, x2, y2) {
+    var nx = -(y2 - y1), ny = x2 - x1, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, cx = E.cfg.largura / 2 - mx, cy = E.cfg.altura / 2 - my;
+    if (nx * cx + ny * cy < 0) { nx = -nx; ny = -ny; }
+    return Math.round(Math.atan2(-ny, nx) * 180 / Math.PI);
+  }
+  function adicionar(e) { guardarHistorico(true); E.elementos.push(e); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); }
+
+  tela.addEventListener('mousedown', function (ev) {
+    var p = posMouse(ev), w = paraMundo(p[0], p[1]), f = E.ferramenta;
+    if (ev.button === 1 || ev.altKey) { E.arrasto = { pan: true, px: p[0], py: p[1] }; ev.preventDefault(); return; }
+    if (ev.button !== 0) return;
+    if (f === 'selecionar') {
+      if (E.sel >= 0 && E.elementos[E.sel] && E.elementos[E.sel].tipo === 'fonte') {
+        var pt = pontaSeta(E.elementos[E.sel]); if (Math.hypot(pt[0] - p[0], pt[1] - p[1]) < 12 * dpr) { guardarHistorico(true); E.arrasto = { seta: true }; return; }
+      }
+      var antes = E.sel; E.sel = acertar(w[0], w[1]); montarPainel();
+      if (E.sel >= 0) { guardarHistorico(true); E.arrasto = { mover: true, x: w[0], y: w[1], moveu: false, alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) }; }
+      return;
+    }
+    if (f === 'borracha') { var id = acertar(w[0], w[1]); if (id >= 0) { guardarHistorico(true); E.elementos.splice(id, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } return; }
+    if (f === 'sonda') { adicionar({ tipo: 'sonda', x: w[0], y: w[1], grandeza: 'mod' }); return; }
+    if (f === 'poligono') {
+      if (!E.poligono) E.poligono = { pts: [] };
+      var P = E.poligono.pts;
+      if (P.length >= 3) { var p0 = paraTela(P[0][0], P[0][1]); if (Math.hypot(p0[0] - p[0], p0[1] - p[1]) < 10 * dpr) { fecharPoligono(); return; } }
+      var q = limitar(w[0], w[1]); if (ev.shiftKey && P.length) q = prenderAngulo(P[P.length - 1][0], P[P.length - 1][1], q[0], q[1]);
+      P.push(q); return;
+    }
+    var q0 = limitar(w[0], w[1]); if (f === 'parede') q0 = encaixar(q0[0], q0[1]);
+    E.desenho = { tipo: f, x0: q0[0], y0: q0[1], x1: q0[0], y1: q0[1], pts: [q0] };
+  });
+  window.addEventListener('mousemove', function (ev) {
+    var p = posMouse(ev), w = paraMundo(p[0], p[1]), A = E.arrasto;
+    if (E.poligono) E.poligono.mouse = w;
+    if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
+    if (A && A.seta) {
+      var e = E.elementos[E.sel], m = paraTela((e.x1 + e.x2) / 2, (e.y1 + e.y2) / 2), ang = Math.atan2(-(p[1] - m[1]), p[0] - m[0]) * 180 / Math.PI;
+      if (ev.shiftKey) ang = Math.round(ang / 15) * 15;
+      e.ang = Math.round(ang); atualizarCamposSelecao(); return;
+    }
+    if (A && A.mover) { var el = E.elementos[E.sel]; mover(el, w[0] - A.x, w[1] - A.y); A.x = w[0]; A.y = w[1]; A.moveu = true; return; }
+    var d = E.desenho; if (!d) return;
+    var q = limitar(w[0], w[1]);
+    if (d.tipo === 'parede') q = encaixar(q[0], q[1]);
+    if (ev.shiftKey && d.tipo !== 'pincel' && d.tipo !== 'circulo' && d.tipo !== 'retangulo') q = prenderAngulo(d.x0, d.y0, q[0], q[1]);
+    d.x1 = q[0]; d.y1 = q[1];
+    if (d.tipo === 'pincel') { var u = d.pts[d.pts.length - 1]; if (Math.hypot(u[0] - q[0], u[1] - q[1]) > E.esc.dx) d.pts.push(q); }
+  });
+  window.addEventListener('mouseup', function () {
+    var A = E.arrasto; E.arrasto = null;
+    if (A && (A.seta || (A.mover && A.moveu))) { reconstruir(); montarPainel(); return; }
+    if (A && A.mover && !A.moveu) {
+      if (A.alternar) { var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return; } // clique no item já selecionado: abre/fecha
+      E.historico.pop();
+    }
+    var d = E.desenho; if (!d) return; E.desenho = null;
+    var L = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), min = E.esc.dx * 1.5;
+    if (d.tipo !== 'pincel' && L < min) return;
+    var e;
+    switch (d.tipo) {
+      case 'fonte': e = { tipo: 'fonte', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, vel: E.ultimaVel || 2, ang: angParaDentro(d.x0, d.y0, d.x1, d.y1), perfil: 'uniforme', espalhamento: 0, turb: 0, rajada: 0, giro: 0, periodo: 4, temp: null }; break;
+      case 'abertura': e = { tipo: 'abertura', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1 }; break;
+      case 'parede': e = { tipo: 'parede', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao(), temp: null }; break;
+      case 'vao': e = { tipo: 'vao', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao() * 2.5 }; break;
+      case 'circulo': e = { tipo: 'circulo', cx: d.x0, cy: d.y0, r: L, temp: null }; break;
+      case 'retangulo': e = { tipo: 'retangulo', cx: (d.x0 + d.x1) / 2, cy: (d.y0 + d.y1) / 2, w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0), rot: 0, raioCanto: 0, temp: null };
+        if (e.w < min || e.h < min) return; break;
+      case 'pincel': if (d.pts.length < 2) d.pts.push([d.x1 + 1e-4, d.y1]); e = { tipo: 'pincel', pts: d.pts, raio: largParedePadrao() * 0.8, temp: null }; break;
+    }
+    if (e) adicionar(e);
+  });
+  tela.addEventListener('dblclick', function () { if (E.poligono) fecharPoligono(); });
+  function fecharPoligono() {
+    var P = E.poligono; E.poligono = null;
+    if (!P) return;
+    var pts = P.pts.filter(function (p, i) { return i === 0 || Math.hypot(p[0] - P.pts[i - 1][0], p[1] - P.pts[i - 1][1]) > 1e-6; });
+    if (pts.length >= 3) adicionar({ tipo: 'poligono', pts: pts, temp: null });
+  }
+  tela.addEventListener('wheel', function (ev) {
+    ev.preventDefault(); var p = posMouse(ev), f = Math.exp(-ev.deltaY * 0.0015), w = paraMundo(p[0], p[1]);
+    E.vista.s *= f; E.vista.ox = p[0] - w[0] * E.vista.s; E.vista.oy = p[1] - w[1] * E.vista.s; rctx.clearRect(0, 0, rastro.width, rastro.height);
+  }, { passive: false });
+  tela.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
+  window.addEventListener('keydown', function (ev) {
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (ev.key === 'Escape') { E.poligono = null; E.desenho = null; E.sel = -1; montarPainel(); return; }
+    if (ev.key === 'Enter' && E.poligono) { fecharPoligono(); return; }
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && E.sel >= 0) { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); ev.preventDefault(); return; }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { desfazer(); ev.preventDefault(); return; }
+    if (ev.key === ' ') { alternarPlay(); ev.preventDefault(); return; }
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    FERRAMENTAS.forEach(function (f) { if (f && f[2].toLowerCase() === ev.key.toLowerCase()) escolherFerramenta(f[0]); });
+  });
+
+  // ---------------- importação de imagem (planta ou silhueta de veículo) ----------------
+  function importarImagem(arquivo, modo) {
+    var leitor = new FileReader();
+    leitor.onload = function () {
+      var url = leitor.result, img = new Image();
+      img.onload = function () {
+        var maxPx = 900, k = Math.min(1, maxPx / Math.max(img.width, img.height)), w = Math.round(img.width * k), h = Math.round(img.height * k);
+        var c = document.createElement('canvas'); c.width = w; c.height = h; var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+        var px = g.getImageData(0, 0, w, h).data, lum = new Uint8Array(w * h);
+        for (var i = 0; i < w * h; i++) lum[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+        if (modo === 'perfil') importarPerfil(lum, w, h); else importarPlanta(lum, w, h, url);
+      };
+      img.src = url;
+    };
+    leitor.readAsDataURL(arquivo);
+  }
+  function lerMetros(txt, padrao) { var r = prompt(txt, padrao); if (r === null) return null; var v = parseFloat(String(r).replace(',', '.')); return isFinite(v) && v > 0 ? v : null; }
+  function importarPlanta(lum, w, h, url) {
+    var largura = lerMetros('Largura real da planta, em metros:', '12'); if (!largura) return;
+    var esc = largura / w, margem = Math.max(2, largura * 0.2);
+    guardarHistorico(true);
+    E.cfg.largura = +(largura + 2 * margem).toFixed(2); E.cfg.altura = +(h * esc + 2 * margem).toFixed(2);
+    E.cfg.gravidade = false; E.cfg.paleta = 'turbo'; E.cfg.tunel = false; E.cfg.bordas = { cima: 'livre', baixo: 'livre' };
+    var e = { tipo: 'mascara', x0: margem, y0: margem, esc: esc, mw: w, mh: h, limiar: 110, espMin: Math.max(0.08, 2.5 * esc), inverter: false, temp: null, fundo: url, preencher: false };
+    Object.defineProperty(e, '_lum', { value: lum, enumerable: false });
+    limiarizar(e);
+    E.elementos = [e,
+      { tipo: 'fonte', x1: 0.001, y1: 0, x2: 0.001, y2: E.cfg.altura, vel: 2, ang: 0, perfil: 'uniforme', espalhamento: 0, turb: 0.03, rajada: 0, giro: 0, periodo: 4, temp: null, nome: 'vento' },
+      { tipo: 'abertura', x1: E.cfg.largura - 0.001, y1: 0, x2: E.cfg.largura - 0.001, y2: E.cfg.altura }];
+    E.sel = 0; E.cfg.fatorU = 0.7; reconstruir(true); montarPainel(); montarPainelFluido(); montarPainelVisual();
+    avisar('Planta importada (vista de cima, gravidade desligada). Ajuste o limiar e a espessura mínima de parede no painel. Use Vão para abrir portas e janelas, ou desenhe Saídas de ar e Aberturas nas janelas.', true);
+  }
+  function importarPerfil(lum, w, h) {
+    var comp = lerMetros('Comprimento real do veículo, em metros:', '4.2'); if (!comp) return;
+    var e = { tipo: 'mascara', x0: 0, y0: 0, esc: 1, mw: w, mh: h, limiar: 128, espMin: 0, inverter: false, temp: null, preencher: true };
+    Object.defineProperty(e, '_lum', { value: lum, enumerable: false });
+    limiarizar(e);
+    // recorta à caixa da silhueta
+    var x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) if (e.dados[y * w + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) { avisar('Não encontrei uma forma escura na imagem. Use uma silhueta escura sobre fundo claro.'); return; }
+    var cw = x1 - x0 + 1, ch = y1 - y0 + 1, lum2 = new Uint8Array(cw * ch);
+    for (y = 0; y < ch; y++) for (x = 0; x < cw; x++) lum2[y * cw + x] = lum[(y + y0) * w + x + x0];
+    var c = Cenarios.tunel('C'); guardarHistorico(true);
+    E.cfg = c.cfg; E.elementos = c.elementos.filter(function (q) { return q.tipo !== 'poligono' && q.tipo !== 'roda'; });
+    var esc = comp / cw;
+    var m = { tipo: 'mascara', x0: 5, y0: E.cfg.altura - 0.15 - ch * esc, esc: esc, mw: cw, mh: ch, limiar: 128, espMin: 0, inverter: false, temp: null, preencher: true, nome: 'veículo importado' };
+    Object.defineProperty(m, '_lum', { value: lum2, enumerable: false });
+    limiarizar(m); E.elementos.push(m); E.cfg.Lc = +(ch * esc).toFixed(3);
+    E.sel = E.elementos.length - 1; reconstruir(true); montarPainel(); montarPainelFluido(); montarPainelVisual();
+    $('selCenario').value = 'tunel3';
+    avisar('Veículo importado a 15 cm do chão. Se a silhueta tiver rodas, elas fecham a passagem de ar por baixo, o que não acontece no corte central de um carro real; prefira uma silhueta sem rodas.', true);
+  }
+  /* Limiarização: escuro (abaixo do limiar) vira sólido. Abertura morfológica remove traços mais finos que a
+   * espessura mínima (linhas de móveis numa planta). Preencher: fecha o interior de silhuetas só com contorno. */
+  function limiarizar(e) {
+    var lum = e._lum; if (!lum) return; var w = e.mw, h = e.mh, d = new Uint8Array(w * h);
+    for (var i = 0; i < d.length; i++) { var esc = lum[i] < e.limiar; d[i] = (e.inverter ? !esc : esc) ? 1 : 0; }
+    var r = e.espMin ? Math.round(e.espMin / e.esc / 2) : 0;
+    if (r > 0) d = dilatar(erodir(d, w, h, r), w, h, r);
+    if (e.preencher) { // inunda o fundo a partir das bordas; o que não for alcançado é interior
+      var vis = new Uint8Array(w * h), pilha = [];
+      for (var x = 0; x < w; x++) { pilha.push(x, (h - 1) * w + x); } for (var y = 0; y < h; y++) { pilha.push(y * w, y * w + w - 1); }
+      while (pilha.length) { var p = pilha.pop(); if (vis[p] || d[p]) continue; vis[p] = 1; var px = p % w, py = (p / w) | 0;
+        if (px > 0) pilha.push(p - 1); if (px < w - 1) pilha.push(p + 1); if (py > 0) pilha.push(p - w); if (py < h - 1) pilha.push(p + w); }
+      for (i = 0; i < d.length; i++) if (!vis[i]) d[i] = 1;
+    }
+    e.dados = d;
+  }
+  function filtroMinMax(d, w, h, r, minimo) {
+    var t = new Uint8Array(w * h), o = new Uint8Array(w * h), x, y, k, v;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { v = minimo ? 1 : 0; for (k = -r; k <= r; k++) { var xx = Math.min(w - 1, Math.max(0, x + k)), q = d[y * w + xx]; if (minimo ? !q : q) { v = minimo ? 0 : 1; break; } } t[y * w + x] = v; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { v = minimo ? 1 : 0; for (k = -r; k <= r; k++) { var yy = Math.min(h - 1, Math.max(0, y + k)), q2 = t[yy * w + x]; if (minimo ? !q2 : q2) { v = minimo ? 0 : 1; break; } } o[y * w + x] = v; }
+    return o;
+  }
+  function erodir(d, w, h, r) { return filtroMinMax(d, w, h, r, true); }
+  function dilatar(d, w, h, r) { return filtroMinMax(d, w, h, r, false); }
+
+  // ---------------- painel ----------------
+  function el(tag, attrs, filhos) {
+    var n = document.createElement(tag);
+    for (var k in attrs) { if (k === 'texto') n.textContent = attrs[k]; else if (k === 'html') n.innerHTML = attrs[k]; else if (k.slice(0, 2) === 'on') n.addEventListener(k.slice(2), attrs[k]); else n.setAttribute(k, attrs[k]); }
+    (filhos || []).forEach(function (f) { if (f) n.appendChild(f); });
+    return n;
+  }
+  // campo numérico com controle deslizante; aplicar(valor) é chamado ao mudar
+  function campoNum(rot, valor, min, max, passo, unid, aplicar, opc) {
+    opc = opc || {};
+    var saida = el('b', { texto: fmt(valor, opc.dec != null ? opc.dec : 2) + ' ' + unid });
+    var num = el('input', { type: 'number', step: passo, value: valor });
+    var rg = el('input', { type: 'range', min: min, max: max, step: passo, value: Math.max(min, Math.min(max, valor)) });
+    function mudou(v) {
+      v = parseFloat(String(v).replace(',', '.')); if (!isFinite(v)) return;
+      guardarHistorico(); aplicar(v); saida.textContent = fmt(v, opc.dec != null ? opc.dec : 2) + ' ' + unid;
+    }
+    rg.addEventListener('input', function () { num.value = rg.value; mudou(rg.value); });
+    num.addEventListener('change', function () { rg.value = num.value; mudou(num.value); });
+    var c = el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), saida]), el('div', { class: 'linha' }, [rg]), opc.semNumero ? null : el('div', { class: 'linha' }, [num, el('span', { class: 'nota', texto: unid })])]);
+    c._rg = rg; c._num = num; c._saida = saida;
+    return c;
+  }
+  function chips(opcoes, atual, aplicar) {
+    var box = el('div', { class: 'chips' });
+    opcoes.forEach(function (o) {
+      var b = el('button', { texto: o[1], class: o[0] === atual ? 'ativo' : '' });
+      b.addEventListener('click', function () { aplicar(o[0]); Array.prototype.forEach.call(box.children, function (x) { x.className = ''; }); b.className = 'ativo'; });
+      box.appendChild(b);
+    });
+    return box;
+  }
+  function campoTemp(e) {
+    var ativo = e.temp != null, box = el('div', { class: 'campo' });
+    var cb = el('input', { type: 'checkbox' }); cb.checked = ativo;
+    var rot = e.tipo === 'fonte' ? 'Temperatura própria (senão, ambiente)' : 'Temperatura fixa (senão, isolado)';
+    box.appendChild(el('label', {}, [el('span', { texto: rot }), cb]));
+    var c = campoNum('Temperatura', ativo ? e.temp : E.cfg.T0, -20, 120, 0.5, '°C', function (v) { e.temp = v; reconstruir(); }, { dec: 1 });
+    c.style.display = ativo ? '' : 'none'; box.appendChild(c);
+    cb.addEventListener('change', function () { guardarHistorico(true); e.temp = cb.checked ? E.cfg.T0 : null; if (cb.checked && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); } reconstruir(); montarPainel(); });
+    return box;
+  }
+  var refSel = {};
+  function montarPainel() {
+    var box = $('propElemento'); box.innerHTML = ''; refSel = {};
+    var e = E.elementos[E.sel];
+    if (!e) { box.appendChild(el('div', { class: 'nota', texto: 'Nenhum elemento selecionado. Use as ferramentas à esquerda para desenhar e Selecionar para editar.' })); montarSonda(); return; }
+    var r = function () { reconstruir(); };
+    box.appendChild(el('div', { class: 'linha' }, [el('b', { texto: NOMES[e.tipo] + (e.nome ? ': ' + e.nome : '') })]));
+    if (e.tipo === 'fonte' || e.tipo === 'abertura' || e.tipo === 'vao') {
+      box.appendChild(el('div', { class: 'linha', style: 'margin:6px 0' }, [el('button', { texto: e.fechada ? 'Fechada: clique para abrir' : 'Aberta: clique para fechar', class: e.fechada ? '' : 'ativo',
+        onclick: function () { guardarHistorico(true); e.fechada = !e.fechada; r(); montarPainel(); } })]));
+      box.appendChild(el('div', { class: 'nota', texto: 'Dica: clicar de novo no item já selecionado também abre e fecha.' }));
+    }
+    if (e.tipo === 'fonte') {
+      box.appendChild(campoNum('Velocidade', e.vel, 0, 80, 0.1, 'm/s', function (v) { e.vel = Math.max(0, v); E.ultimaVel = e.vel; r(); }, { dec: 1 }));
+      box.appendChild(refSel.ang = campoNum('Direção (0° = direita, anti-horário)', e.ang, -180, 180, 1, '°', function (v) { e.ang = v; }, { dec: 0 }));
+      box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Inverter direção', onclick: function () { guardarHistorico(true); e.ang = ((e.ang + 360) % 360) - 180; atualizarCamposSelecao(); } })]));
+      box.appendChild(campoNum('Formato: jato (0°) até difuso (80°)', e.espalhamento || 0, 0, 80, 1, '°', function (v) { e.espalhamento = v; }, { dec: 0 }));
+      box.appendChild(el('div', { class: 'nota', texto: 'Perfil de velocidade na saída' }));
+      box.appendChild(chips([['uniforme', 'Uniforme'], ['parabolico', 'Parabólico (duto)'], ['atmosferico', 'Vento atmosférico']], e.perfil, function (v) { guardarHistorico(true); e.perfil = v; }));
+      box.appendChild(campoTemp(e));
+      box.appendChild(campoNum('Turbulência na saída', (e.turb || 0) * 100, 0, 30, 1, '%', function (v) { e.turb = v / 100; r(); }, { dec: 0 }));
+      box.appendChild(campoNum('Rajadas (amplitude)', (e.rajada || 0) * 100, 0, 60, 1, '%', function (v) { e.rajada = v / 100; r(); }, { dec: 0 }));
+      box.appendChild(campoNum('Oscilação da direção', e.giro || 0, 0, 90, 1, '°', function (v) { e.giro = v; }, { dec: 0 }));
+      box.appendChild(campoNum('Período das rajadas e oscilação', e.periodo || 4, 0.2, 30, 0.1, 's', function (v) { e.periodo = Math.max(0.05, v); }, { dec: 1 }));
+    } else if (e.tipo === 'abertura') {
+      box.appendChild(el('div', { class: 'nota', texto: 'Na abertura a pressão é a ambiente e o ar entra ou sai livremente conforme o escoamento.' }));
+    } else if (e.tipo === 'parede' || e.tipo === 'vao') {
+      box.appendChild(campoNum(e.tipo === 'vao' ? 'Largura do corte' : 'Espessura', e.esp, E.esc.dx, Math.max(0.5, E.cfg.largura * 0.05), E.esc.dx / 4, 'm', function (v) { e.esp = v; r(); }, { dec: 3 }));
+      if (e.tipo === 'parede') box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'circulo') {
+      box.appendChild(campoNum('Raio', e.r, E.esc.dx, E.cfg.altura / 2, E.esc.dx / 4, 'm', function (v) { e.r = v; r(); }, { dec: 3 }));
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'retangulo') {
+      box.appendChild(campoNum('Largura', e.w, E.esc.dx, E.cfg.largura, E.esc.dx / 4, 'm', function (v) { e.w = v; r(); }, { dec: 3 }));
+      box.appendChild(campoNum('Altura', e.h, E.esc.dx, E.cfg.altura, E.esc.dx / 4, 'm', function (v) { e.h = v; r(); }, { dec: 3 }));
+      box.appendChild(campoNum('Rotação', e.rot, -180, 180, 1, '°', function (v) { e.rot = v; r(); }, { dec: 0 }));
+      box.appendChild(campoNum('Raio dos cantos', e.raioCanto || 0, 0, Math.min(e.w, e.h) / 2, E.esc.dx / 4, 'm', function (v) { e.raioCanto = v; r(); }, { dec: 3 }));
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'pincel') {
+      box.appendChild(campoNum('Espessura do traço (raio)', e.raio, E.esc.dx * 0.6, E.cfg.largura * 0.05, E.esc.dx / 4, 'm', function (v) { e.raio = v; r(); }, { dec: 3 }));
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'poligono') {
+      var cbi = el('input', { type: 'checkbox' }); cbi.checked = !!e.inverter;
+      cbi.addEventListener('change', function () { guardarHistorico(true); e.inverter = cbi.checked; r(); });
+      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Sólido do lado de fora (contorno de cabine)' }), cbi])]));
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'mascara') {
+      box.appendChild(campoNum('Largura real da imagem', e.mw * e.esc, 0.5, 100, 0.1, 'm', function (v) { e.esc = v / e.mw; r(); }, { dec: 2 }));
+      if (e._lum) {
+        box.appendChild(campoNum('Limiar de cinza (abaixo vira parede)', e.limiar, 10, 245, 1, '', function (v) { e.limiar = v; limiarizar(e); r(); }, { dec: 0 }));
+        box.appendChild(campoNum('Espessura mínima de parede (ignora traços finos)', e.espMin || 0, 0, 0.6, 0.01, 'm', function (v) { e.espMin = v; limiarizar(e); r(); }, { dec: 2 }));
+        var cbp = el('input', { type: 'checkbox' }); cbp.checked = !!e.preencher;
+        cbp.addEventListener('change', function () { e.preencher = cbp.checked; limiarizar(e); r(); });
+        box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Preencher interior (silhuetas só com contorno)' }), cbp])]));
+        var cbm = el('input', { type: 'checkbox' }); cbm.checked = !!e.inverter;
+        cbm.addEventListener('change', function () { e.inverter = cbm.checked; limiarizar(e); r(); });
+        box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Inverter (paredes claras)' }), cbm])]));
+      }
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'roda') {
+      box.appendChild(el('div', { class: 'nota', texto: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.' }));
+      box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
+    } else if (e.tipo === 'sonda') {
+      box.appendChild(el('div', { class: 'nota', texto: 'Arraste para mover. O gráfico aparece na seção Sonda.' }));
+    }
+    if (Cena.SOLIDOS[e.tipo]) {
+      var f = E.forcasMed[E.sel];
+      box.appendChild(refSel.forca = el('div', { class: 'grandezas' }));
+      atualizarForca();
+    }
+    box.appendChild(el('div', { class: 'linha', style: 'margin-top:8px' }, [
+      el('button', { texto: 'Duplicar', onclick: function () { guardarHistorico(true); var c = clonar(E.elementos[E.sel]); mover(c, E.cfg.largura * 0.03, E.cfg.altura * 0.03); if (E.elementos[E.sel]._lum) Object.defineProperty(c, '_lum', { value: E.elementos[E.sel]._lum }); if (c.tipo === 'mascara') c.dados = E.elementos[E.sel].dados.slice(); E.elementos.push(c); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); } }),
+      el('button', { texto: 'Apagar', onclick: function () { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } })
+    ]));
+    montarSonda();
+  }
+  function atualizarCamposSelecao() {
+    var e = E.elementos[E.sel]; if (!e || !refSel.ang) return;
+    refSel.ang._rg.value = e.ang; refSel.ang._num.value = e.ang; refSel.ang._saida.textContent = fmt(e.ang, 0) + ' °';
+  }
+  function atualizarForca() {
+    var box = refSel.forca, e = E.elementos[E.sel]; if (!box || !e) return;
+    var f = E.forcasMed[E.sel], esc = E.esc, rhoAr = 101325 / (287.05 * (E.cfg.T0 + 273.15));
+    if (!f) { box.innerHTML = '<span>Força</span><span>sem contato com o ar</span>'; return; }
+    var conv = rhoAr * Math.pow(esc.dx, 3) / (esc.dt * esc.dt), Uref = (E.cfg.uRefFixa ? E.cfg.uRef : esc.Umax) / esc.cv, D = Cena.alturaProjetada(e) / esc.dx;
+    var cd = 2 * f[0] / (Uref * Uref * D), cl = -2 * f[1] / (Uref * Uref * D);
+    box.innerHTML = '<span>Força horizontal</span><span>' + fmt(f[0] * conv, 3) + ' N/m</span><span>Força vertical (para cima)</span><span>' + fmt(-f[1] * conv, 3) + ' N/m</span>' +
+      '<span>C<sub>D</sub> (arrasto)</span><span>' + fmt(cd, 3) + '</span><span>C<sub>L</sub> (sustentação)</span><span>' + fmt(cl, 3) + '</span>' +
+      '<span class="nota" style="grid-column:1/3">Por metro de profundidade. Coeficientes com U de referência ' + fmt(Uref * esc.cv, 2) + ' m/s e altura projetada ' + fmt(D * esc.dx, 3) + ' m.</span>';
+  }
+
+  function montarPainelVisual() {
+    var box = $('propVisual'); box.innerHTML = '';
+    var opc = [['velocidade', 'Velocidade'], ['pressao', 'Pressão'], ['vorticidade', 'Vorticidade']];
+    if (E.cfg.termico) opc.push(['temperatura', 'Temperatura']);
+    box.appendChild(chips(opc, E.campo, function (v) { E.campo = v; E.faixaOk = false; E.escalaFixa = false; montarPainelVisual(); }));
+    if (E.campo === 'velocidade') {
+      box.appendChild(el('div', { class: 'nota', texto: 'Cores da velocidade' }));
+      box.appendChild(chips([['plasma', 'Plasma (perceptual)'], ['turbo', 'Arco-íris (turbo)']], E.cfg.paleta || 'plasma', function (v) { E.cfg.paleta = v; }));
+    }
+    if (fundoPlanta()) box.appendChild(campoNum('Opacidade do mapa sobre a planta', E.alfaMapa * 100, 10, 100, 1, '%', function (v) { E.alfaMapa = v / 100; }, { dec: 0, semNumero: true }));
+    box.appendChild(el('div', { class: 'linha', style: 'margin:6px 0' }, [el('button', { texto: 'Guardar para comparar', onclick: guardarComparacao }), el('button', { texto: 'Ver comparação', onclick: verComparacao })]));
+    function cb(rot, chave, depois) {
+      var c = el('input', { type: 'checkbox' }); c.checked = !!E[chave];
+      c.addEventListener('change', function () { E[chave] = c.checked; if (depois) depois(); });
+      return el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: rot }), c])]);
+    }
+    box.appendChild(cb('Partículas (traçadores animados)', 'particulas', function () { rctx.clearRect(0, 0, rastro.width, rastro.height); }));
+    box.appendChild(cb('Linhas de corrente', 'linhas', function () { E.linhasCache = null; }));
+    box.appendChild(cb('Vetores de velocidade', 'vetores'));
+    box.appendChild(cb('Média no tempo (desde agora)', 'media', function () { zerarMedia(); E.faixaOk = false; }));
+    box.appendChild(cb('Travar escala de cores', 'escalaFixa', function () { E.faixaFixa = E.faixa.slice(); montarPainelVisual(); }));
+    if (E.escalaFixa) {
+      var a = el('input', { type: 'number', value: +E.faixaFixa[0].toPrecision(4), step: 'any' }), b = el('input', { type: 'number', value: +E.faixaFixa[1].toPrecision(4), step: 'any' });
+      a.addEventListener('change', function () { E.faixaFixa[0] = parseFloat(a.value); }); b.addEventListener('change', function () { E.faixaFixa[1] = parseFloat(b.value); });
+      box.appendChild(el('div', { class: 'linha' }, [el('span', { texto: 'mín.' }), a, el('span', { texto: 'máx.' }), b]));
+    }
+    var sel = el('select', {});
+    [['auto', 'Automático (o mais rápido possível)'], ['1', '1 passo por quadro'], ['3', '3 passos'], ['10', '10 passos'], ['30', '30 passos']].forEach(function (o) { var op = el('option', { value: o[0], texto: o[1] }); if (o[0] === E.passosQuadro) op.selected = true; sel.appendChild(op); });
+    sel.addEventListener('change', function () { E.passosQuadro = sel.value; });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Velocidade da simulação' })]), sel]));
+  }
+
+  function montarPainelFluido() {
+    var box = $('propFluido'), c = E.cfg; box.innerHTML = '';
+    function aplicar(f, reiniciar) { return function (v) { f(v); reconstruir(reiniciar); montarPainelVisual(); }; }
+    box.appendChild(campoNum('Largura do domínio', c.largura, 0.1, 200, 0.1, 'm', aplicar(function (v) { c.largura = Math.max(0.05, v); }, true)));
+    box.appendChild(campoNum('Altura do domínio', c.altura, 0.1, 200, 0.1, 'm', aplicar(function (v) { c.altura = Math.max(0.05, v); }, true)));
+    var res = el('select', {});
+    [160, 240, 320, 400, 480, 600].forEach(function (n) { var o = el('option', { value: n, texto: n + ' células na largura' }); if (n === c.nx) o.selected = true; res.appendChild(o); });
+    if ([160, 240, 320, 400, 480, 600].indexOf(c.nx) < 0) { var o2 = el('option', { value: c.nx, texto: c.nx + ' células na largura' }); o2.selected = true; res.appendChild(o2); }
+    res.addEventListener('change', function () { guardarHistorico(true); c.nx = +res.value; reconstruir(true); montarPainel(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Resolução (mais células: mais detalhe, mais lento)' })]), res]));
+    box.appendChild(el('div', { class: 'nota', texto: 'As bordas do domínio são paredes. Para o ar sair, desenhe uma Abertura.' }));
+    var nu = campoNum('Viscosidade cinemática ν', c.nu, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.nu = Math.max(1e-7, v); }), { dec: 7 });
+    nu._rg.style.display = 'none'; box.appendChild(nu);
+    box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Ar a 20 °C (1,51×10⁻⁵ m²/s)', onclick: function () { guardarHistorico(true); c.nu = 1.51e-5; c.alfa = 2.14e-5; reconstruir(); montarPainelFluido(); } })]));
+    var re = campoNum('Ou defina o Reynolds (ajusta ν)', E.esc.Umax * c.Lc / c.nu, 1, 1e7, 'any', '', aplicar(function (v) { c.nu = (c.uRefFixa ? c.uRef : E.esc.Umax) * c.Lc / Math.max(1e-9, v); montarPainelFluido(); }), { dec: 0 });
+    re._rg.style.display = 'none'; box.appendChild(re);
+    box.appendChild(campoNum('Comprimento característico L', c.Lc, 0.001, 100, 'any', 'm', function (v) { c.Lc = Math.max(1e-4, v); }, { dec: 3 }));
+    var ufix = el('input', { type: 'checkbox' }); ufix.checked = !!c.uRefFixa;
+    ufix.addEventListener('change', function () { c.uRefFixa = ufix.checked; montarPainelFluido(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Fixar U de referência (senão, maior saída de ar)' }), ufix])]));
+    if (c.uRefFixa) box.appendChild(campoNum('U de referência', c.uRef, 0.01, 100, 'any', 'm/s', function (v) { c.uRef = v; }, { dec: 2 }));
+    var term = el('input', { type: 'checkbox' }); term.checked = !!c.termico;
+    term.addEventListener('change', function () { guardarHistorico(true); c.termico = term.checked; reconstruir(); montarPainelFluido(); montarPainelVisual(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Simular temperatura' }), term])]));
+    if (c.termico) {
+      box.appendChild(campoNum('Temperatura ambiente T₀', c.T0, -20, 60, 0.5, '°C', aplicar(function (v) { c.T0 = v; c.Tinicial = v; }), { dec: 1 }));
+      var gr = el('input', { type: 'checkbox' }); gr.checked = !!c.gravidade;
+      gr.addEventListener('change', function () { guardarHistorico(true); c.gravidade = gr.checked; reconstruir(); });
+      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Gravidade e empuxo (corte vertical; desligue em vista de cima)' }), gr])]));
+      var al = campoNum('Difusividade térmica α', c.alfa, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.alfa = Math.max(1e-7, v); }), { dec: 7 }); al._rg.style.display = 'none'; box.appendChild(al);
+    }
+    var les = el('input', { type: 'checkbox' }); les.checked = !!c.les;
+    les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Modelo de turbulência LES (Smagorinsky)' }), les])]));
+    box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; E.sol.cs = v; }, { dec: 2, semNumero: true }));
+  }
+
+  function atualizarGrandezas() {
+    var esc = E.esc, c = E.cfg, sol = E.sol, box = $('grandezas');
+    var Uref = c.uRefFixa ? c.uRef : esc.Umax, Re = Uref * c.Lc / c.nu, ReS = Uref * c.Lc / esc.nuEf;
+    var umaxR = 0; for (var i = 0; i < sol.N; i += 3) { var m = sol.ux[i] * sol.ux[i] + sol.uy[i] * sol.uy[i]; if (m > umaxR) umaxR = m; } umaxR = Math.sqrt(umaxR);
+    var Ma = umaxR * Math.sqrt(3);
+    var linhas = [
+      ['Tempo simulado', fmt(E.tempo, 3) + ' s'], ['Passos por segundo', fmt(E.passosPorSeg, 0)],
+      ['Grade', esc.nx + ' × ' + esc.ny + ' células'], ['Δx', fmt(esc.dx * 1000, 2) + ' mm'], ['Δt', fmt(esc.dt * 1000, 4) + ' ms'],
+      ['U de referência', fmt(Uref, 2) + ' m/s'], ['L característico', fmt(c.Lc, 3) + ' m'],
+      ['Reynolds do fluido', fmt(Re, 0)],
+      [esc.limitado ? 'Reynolds simulado' : 'Reynolds simulado', fmt(ReS, 0), esc.limitado],
+      ['τ (relaxação)', fmt(esc.tau, 4)], ['ν efetiva', fmt(esc.nuEf, 7) + ' m²/s', esc.limitado],
+      ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3]
+    ];
+    if (c.termico) {
+      var Tmax = c.T0, Tmin = c.T0; E.elementos.forEach(function (e) { if (e.temp != null) { Tmax = Math.max(Tmax, e.temp); Tmin = Math.min(Tmin, e.temp); } });
+      var dT = Tmax - Tmin, beta = 1 / (c.T0 + 273.15);
+      linhas.push(['Prandtl ν/α', fmt(c.nu / c.alfa, 2)]);
+      if (c.gravidade) linhas.push(['Richardson gβΔT·L/U²', fmt(9.81 * beta * dT * c.Lc / (Uref * Uref), 3)]);
+    }
+    var ct = coefTotais();
+    if (ct) { linhas.push(['C_D total (obstáculos)', fmt(ct.cd, 3)]); linhas.push(['C_L total', fmt(ct.cl, 3)]); }
+    box.innerHTML = linhas.map(function (l) { return '<span>' + l[0] + '</span><span' + (l[2] ? ' class="alerta"' : '') + '>' + l[1] + '</span>'; }).join('') +
+      (esc.limitado ? '<span class="nota alerta" style="grid-column:1/3">A resolução não alcança a viscosidade pedida: a simulação usa ν efetiva maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + '). Os resultados correspondem ao Reynolds simulado. Para chegar mais perto, aumente a resolução ou reduza o domínio.</span>' : '') +
+      (Ma > 0.3 ? '<span class="nota alerta" style="grid-column:1/3">Mach de rede alto: efeitos de compressibilidade artificiais. Reduza a velocidade ou aumente a resolução.</span>' : '');
+    atualizarForca();
+  }
+
+  var sondaSel = null;
+  function montarSonda() {
+    var box = $('propSonda'); box.innerHTML = '';
+    var ids = []; E.elementos.forEach(function (e, id) { if (e.tipo === 'sonda') ids.push(id); });
+    if (!ids.length) { box.appendChild(el('div', { class: 'nota', texto: 'Use a ferramenta Sonda e clique no escoamento para medir num ponto e ver o gráfico no tempo.' })); sondaSel = null; return; }
+    if (ids.indexOf(E.sel) >= 0) sondaSel = E.sel; else if (ids.indexOf(sondaSel) < 0) sondaSel = ids[ids.length - 1];
+    var e = E.elementos[sondaSel];
+    var gs = [['mod', '|u|'], ['u', 'u (horiz.)'], ['v', 'v (vert.)'], ['p', 'p'], ['T', 'T']];
+    if (!E.cfg.termico) gs.pop();
+    box.appendChild(chips(gs, e.grandeza || 'mod', function (v) { e.grandeza = v; }));
+    box.appendChild(refSel.sondaTxt = el('div', { class: 'grandezas' }));
+  }
+  function desenharGrafico() {
+    var cv = $('grafico'), g = cv.getContext('2d'), W = cv.width, H = cv.height;
+    g.fillStyle = '#0c1017'; g.fillRect(0, 0, W, H);
+    if (sondaSel == null || !E.elementos[sondaSel]) return;
+    var e = E.elementos[sondaSel], h = E.sondaHist[sondaSel], ch = e.grandeza || 'mod';
+    if (!h || h.length < 2) return;
+    var lo = Infinity, hi = -Infinity; h.forEach(function (p) { lo = Math.min(lo, p[1][ch]); hi = Math.max(hi, p[1][ch]); });
+    if (hi - lo < 1e-9) { hi += 1e-3; lo -= 1e-3; }
+    var t0 = h[0][0], t1 = h[h.length - 1][0];
+    g.strokeStyle = '#2a3343'; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+    g.strokeStyle = '#ffe08a'; g.lineWidth = 1.5; g.beginPath();
+    h.forEach(function (p, i) { var x = (p[0] - t0) / (t1 - t0 || 1) * (W - 8) + 4, y = H - 14 - (p[1][ch] - lo) / (hi - lo) * (H - 28); if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+    g.stroke();
+    var un = { mod: 'm/s', u: 'm/s', v: 'm/s', p: 'Pa', T: '°C' }[ch];
+    g.fillStyle = '#9aa4b2'; g.font = '11px sans-serif'; g.fillText(fmt(hi, 3) + ' ' + un, 4, 11); g.fillText(fmt(lo, 3) + ' ' + un, 4, H - 3); g.fillText(fmt(t1 - t0, 2) + ' s', W - 50, H - 3);
+    if (refSel.sondaTxt) {
+      var f = frequencia(h, ch === 'mod' ? 'v' : ch), Uref = E.cfg.uRefFixa ? E.cfg.uRef : E.esc.Umax, ult = h[h.length - 1][1];
+      refSel.sondaTxt.innerHTML = '<span>Valor atual</span><span>' + fmt(ult[ch], 3) + ' ' + un + '</span>' +
+        '<span>Frequência dominante</span><span>' + (f ? fmt(f, 3) + ' Hz' : '–') + '</span>' +
+        '<span>Strouhal f·L/U</span><span>' + (f ? fmt(f * E.cfg.Lc / Uref, 3) : '–') + '</span>';
+    }
+  }
+
+  // ---------------- comparação lado a lado ----------------
+  function guardarComparacao() {
+    var c = coefTotais(), sel = $('selCenario'), nome = E.elementos.some(function (e) { return e.tipo === 'mascara'; }) ? 'Imagem importada' : sel.options[sel.selectedIndex].text;
+    var url = tela.toDataURL('image/png');
+    E.comparacoes.push({ img: url, nome: nome, cd: c ? c.cd : null, cl: c ? c.cl : null, t: E.tempo, media: E.media });
+    if (E.comparacoes.length > 3) E.comparacoes.shift();
+    avisar('Resultado guardado (' + E.comparacoes.length + ' de 3). Mude a cena e guarde outro para comparar.', true);
+  }
+  function verComparacao() {
+    var m = $('comparar'), box = $('listaComparar'); box.innerHTML = '';
+    if (!E.comparacoes.length) box.appendChild(el('p', { texto: 'Nenhum resultado guardado ainda. Use "Guardar para comparar" no painel Visualização.' }));
+    E.comparacoes.forEach(function (c) {
+      box.appendChild(el('div', { class: 'comp' }, [el('img', { src: c.img }), el('div', { class: 'nota', html: '<b>' + c.nome + '</b>' + (c.cd != null ? ' &middot; C<sub>D</sub> = ' + fmt(c.cd, 3) + ', C<sub>L</sub> = ' + fmt(c.cl, 3) : '') + ' &middot; t = ' + fmt(c.t, 2) + ' s' + (c.media ? ' (média no tempo)' : '') })]));
+    });
+    m.hidden = false;
+  }
+
+  // ---------------- arquivos ----------------
+  function baixar(nome, conteudo, tipo) { var b = conteudo instanceof Blob ? conteudo : new Blob([conteudo], { type: tipo }); var a = el('a', { href: URL.createObjectURL(b), download: nome }); document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+  function exportarCSV() {
+    var F = fonteDados(), esc = E.esc, c = E.cfg, N = F.nx * F.ny, vel = Visual.campo('velocidade', F, esc, c), p = Visual.campo('pressao', F, esc, c), w = Visual.campo('vorticidade', F, esc, c);
+    var linhas = ['# Simulador de ar (LBM D2Q9). t = ' + E.tempo.toFixed(5) + ' s' + (E.media ? ', média de ' + E.nMedia + ' quadros' : '') + '. y medido de baixo para cima. Pressão relativa a p0.',
+      'x_m,y_m,u_m_s,v_m_s,velocidade_m_s,pressao_Pa,vorticidade_1_s' + (c.termico ? ',temperatura_C' : '') + ',solido'];
+    for (var j = 0; j < F.ny; j++) for (var i = 0; i < F.nx; i++) {
+      var k = j * F.nx + i, s = F.tipo[k] === 1;
+      linhas.push([((i + 0.5) * esc.dx).toFixed(5), ((F.ny - j - 0.5) * esc.dx).toFixed(5), s ? 0 : (F.ux[k] * esc.cv).toFixed(5), s ? 0 : (-F.uy[k] * esc.cv).toFixed(5), s ? 0 : vel[k].toFixed(5), s ? 0 : p[k].toFixed(5), s ? 0 : w[k].toFixed(4)].concat(c.termico ? [(F.T[k] + c.T0).toFixed(3)] : []).concat([s ? 1 : 0]).join(','));
+    }
+    baixar('simulacao_ar.csv', linhas.join('\n'), 'text/csv');
+  }
+
+  // ---------------- botões ----------------
+  function escolherFerramenta(f) {
+    if (f === 'importar' || f === 'importarPerfil') { E.modoImport = f === 'importar' ? 'planta' : 'perfil'; $('arqPlanta').click(); return; }
+    E.ferramenta = f; E.poligono = null; E.desenho = null;
+    Array.prototype.forEach.call($('ferramentas').querySelectorAll('button'), function (b) { b.classList.toggle('ativo', b.dataset.f === f); });
+    $('dica').textContent = DICAS[f] || '';
+    tela.style.cursor = f === 'selecionar' ? 'default' : 'crosshair';
+  }
+  function montarFerramentas() {
+    var nav = $('ferramentas');
+    FERRAMENTAS.forEach(function (f) {
+      if (!f) { nav.appendChild(el('div', { class: 'sep' })); return; }
+      var b = el('button', { title: f[1] + ' (' + f[2] + ')', html: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICONES[f[0]] + '</svg><span>' + f[1] + '</span>' });
+      b.dataset.f = f[0]; b.addEventListener('click', function () { escolherFerramenta(f[0]); });
+      nav.appendChild(b);
+    });
+  }
+  function alternarPlay() { E.rodando = !E.rodando; atualizarBotaoPlay(); if (E.rodando) avisar(''); }
+  function atualizarBotaoPlay() { $('btPlay').textContent = E.rodando ? 'Pausar' : 'Continuar'; }
+  function carregarCenario(nome) {
+    var c = Cenarios.lista[nome].criar();
+    E.cfg = c.cfg; E.elementos = c.elementos; E.sel = -1; E.sondaHist = {}; E.historico = []; E.faixaOk = false; E.rodando = true; atualizarBotaoPlay();
+    if (E.campo === 'temperatura' && !E.cfg.termico) E.campo = 'velocidade';
+    reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido();
+    if (nome === 'benchmark') { E.cfg.uRefFixa = true; E.cfg.uRef = 1; montarPainelFluido(); }
+  }
+
+  function iniciar() {
+    montarFerramentas();
+    var s = $('selCenario');
+    Object.keys(Cenarios.lista).forEach(function (k) { s.appendChild(el('option', { value: k, texto: Cenarios.lista[k].nome })); });
+    s.value = 'karman';
+    s.addEventListener('change', function () { carregarCenario(s.value); s.blur(); });
+    $('btPlay').onclick = alternarPlay;
+    $('btPasso').onclick = function () { E.rodando = false; atualizarBotaoPlay(); simular(); };
+    $('btReiniciar').onclick = function () { reconstruir(true); E.sondaHist = {}; };
+    $('btDesfazer').onclick = desfazer;
+    $('btSalvar').onclick = function () { baixar('cena_simulador_ar.json', serializar(), 'application/json'); };
+    $('btAbrir').onclick = function () { $('arqCena').click(); };
+    $('arqCena').onchange = function () {
+      var f = this.files[0]; if (!f) return; var r = new FileReader();
+      r.onload = function () { try { guardarHistorico(true); var o = desserializar(r.result); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido(); } catch (err) { avisar('Arquivo de cena inválido.'); } };
+      r.readAsText(f); this.value = '';
+    };
+    $('arqPlanta').onchange = function () { if (this.files[0]) importarImagem(this.files[0], E.modoImport || 'planta'); this.value = ''; };
+    $('btPNG').onclick = function () { tela.toBlob(function (b) { baixar('simulacao_ar.png', b); }); };
+    $('btCSV').onclick = exportarCSV;
+    $('btAjuda').onclick = function () { $('ajuda').hidden = false; };
+    $('btFecharAjuda').onclick = function () { $('ajuda').hidden = true; };
+    $('btFecharComparar').onclick = function () { $('comparar').hidden = true; };
+    $('btLimparComparar').onclick = function () { E.comparacoes = []; verComparacao(); };
+    window.addEventListener('resize', function () { ajustarTela(); enquadrar(); });
+    ajustarTela();
+    carregarCenario('karman');
+    escolherFerramenta('selecionar');
+    requestAnimationFrame(quadro);
+  }
+  function quadro() {
+    try {
+      if (E.rodando) simular();
+      desenhar();
+      if (E.quadro % 10 === 0) { atualizarGrandezas(); desenharGrafico(); if (E.rodando) adaptarPasso(); }
+      E.quadro++;
+    } catch (err) { console.error(err); avisar('Erro: ' + err.message); }
+    requestAnimationFrame(quadro);
+  }
+  window.Simulador = E; // acesso para depuração e testes
+  iniciar();
+})();
