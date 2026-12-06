@@ -159,13 +159,18 @@ var LBM = (function () {
     L.push('if(les){var n1=f1-e1,n2=f2-e2,n3=f3-e3,n4=f4-e4,n5=f5-e5,n6=f6-e6,n7=f7-e7,n8=f8-e8;');
     L.push('var pxx=n1+n3+n5+n6+n7+n8,pyy=n2+n4+n5+n6+n7+n8,pxy=n5-n6+n7-n8;');
     L.push('var Q=Math.sqrt(pxx*pxx+pyy*pyy+2*pxy*pxy);var tau=0.5*(ta+Math.sqrt(ta*ta+cs2c*Q/r));omP=1/tau;omM=1/(lam/(tau-0.5)+0.5);}');
-    L.push('g[i]=f0-omP*(f0-e0);');
-    L.push('var cF=Fy!==0?(1-0.5*omP):0;');
+    // Termo de força de Guo com Fx = 0: w_k [3 (e_y - v) + 9 (e.u) e_y] F_y. Na colisão TRT, a parte
+    // ímpar (3 e_y F_y) é multiplicada por (1 - omega-/2) e a parte par (-3 v + 9 (e.u) e_y) F_y por
+    // (1 - omega+/2); assim a força entra inteira no momento, qualquer que seja omega- (Krüger et al.,
+    // 2017, cap. 6 e 10). Usar omega+ nas duas partes reduziria a força pelo fator 1 + (omega- - omega+)/2.
+    L.push('var cP=Fy!==0?(1-0.5*omP)*Fy:0,cM=Fy!==0?(1-0.5*omM)*Fy:0;');
+    // k = 0 também recebe a parte par (-3 v F_y w_0); sem ela, a soma dos termos de força não é nula e
+    // a massa cresce a cada passo onde há empuxo
+    L.push('g[i]=f0-omP*(f0-e0)-' + (3 * W[0]) + '*cP*v;');
     for (k = 1; k < 9; k++) {
       var o3 = OPP[k], ey = EY[k];
       var eu3 = (EX[k] ? (EX[k] > 0 ? '+u' : '-u') : '') + (EY[k] ? (EY[k] > 0 ? '+v' : '-v') : '');
-      // termo de força de Guo com Fx = 0: w_k (1 - omega/2) [3 (e_y - v) + 9 (e.u) e_y] F_y
-      var Sk = '+cF*' + W[k] + '*Fy*(3*(' + ey + '-v)' + (ey ? '+9*(' + eu3 + ')*' + ey : '') + ')';
+      var Sk = '+' + W[k] + '*(' + (ey ? 'cM*' + (3 * ey) + '+' : '') + 'cP*(-3*v' + (ey ? '+9*(' + eu3 + ')*' + ey : '') + '))';
       L.push('g[' + k + '*N+i]=f' + k + '-omP*(0.5*(f' + k + '+f' + o3 + ')-0.5*(e' + k + '+e' + o3 + '))-omM*(0.5*(f' + k + '-f' + o3 + ')-0.5*(e' + k + '-e' + o3 + '))' + Sk + ';');
     }
     L.push('if(termico){var a3=3*' + TW[1] + '*Ti;var c0=' + TW[0] + '*Ti,c1=' + TW[1] + '*Ti;');

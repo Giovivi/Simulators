@@ -1,0 +1,23 @@
+# Roda a validação numérica do simulador de ar em cada pull request e no main.
+# A cavidade aquecida de de Vahl Davis (1983) falha o job se algum desvio passar da tolerância.
+name: Validar simuladores
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  cavidade-termica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cavidade aquecida (Ra = 1e3, 1e4 e 1e5)
+        run: npm run validar:ci

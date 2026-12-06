@@ -30,7 +30,8 @@ Com ele dá para:
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
 | `capa.png` | imagem do cartão na tela inicial |
-| `validacao/benchmark.js` | teste de validação (Schäfer e Turek, 1996), roda com Node.js |
+| `validacao/benchmark.js` | validação do escoamento (Schäfer e Turek, 1996), roda com Node.js |
+| `validacao/cavidade-termica.js` | validação da temperatura e do empuxo (de Vahl Davis, 1983), roda com Node.js e no CI |
 | `validacao/motor.js` | confere que o motor separado dá o mesmo resultado, bit a bit, que o cálculo direto |
 
 ## 1. Modelo físico
@@ -105,7 +106,11 @@ O padrão é $C_s = 0{,}18$, ajustável no painel. A simulação é 2D, e a turb
 
 ### 2.4 Temperatura (D2Q5) e empuxo
 
-A temperatura usa uma segunda distribuição com 5 velocidades e equilíbrio $g_k^{eq} = w_k T(1 + 3\,\mathbf e_k\cdot\mathbf u)$, com $\alpha = c_s^2(\tau_T - \tfrac12)$ (Krüger et al., 2017, cap. 8). O empuxo entra pelo termo de força de Guo, Zheng e Shi (2002a), com a correção de meio passo na velocidade, $\mathbf u = (\sum f_k\mathbf e_k + \tfrac12\mathbf F)/\rho$.
+A temperatura usa uma segunda distribuição com 5 velocidades e equilíbrio $g_k^{eq} = w_k T(1 + 3\,\mathbf e_k\cdot\mathbf u)$, com $\alpha = c_s^2(\tau_T - \tfrac12)$ (Krüger et al., 2017, cap. 8). O empuxo entra pelo termo de força de Guo, Zheng e Shi (2002a), com a correção de meio passo na velocidade, $\mathbf u = (\sum f_k\mathbf e_k + \tfrac12\mathbf F)/\rho$:
+
+$$S_k = w_k\left[\frac{\mathbf e_k\cdot\mathbf F}{c_s^2}\Big(1 - \frac{\omega^-}{2}\Big) + \Big(\frac{(\mathbf e_k\cdot\mathbf u)(\mathbf e_k\cdot\mathbf F)}{c_s^4} - \frac{\mathbf u\cdot\mathbf F}{c_s^2}\Big)\Big(1 - \frac{\omega^+}{2}\Big)\right] .$$
+
+Na colisão TRT, a parte ímpar do termo de força (a que leva quantidade de movimento) é relaxada com $\omega^-$ e a parte par com $\omega^+$ (Krüger et al., 2017, cap. 6 e 10). Com o fator $(1-\omega^-/2)$ na parte ímpar, a quantidade de movimento recebe exatamente $\mathbf F$ por passo. O termo vale também para a direção de repouso ($k = 0$), o que garante $\sum_k S_k = 0$ e conserva a massa.
 
 ### 2.5 Condições de contorno
 
@@ -199,6 +204,8 @@ Outros adimensionais exibidos: número de Prandtl $Pr = \nu/\alpha$, número de 
 
 ## 4. Validação
 
+### 4.1 Escoamento: cilindro em canal
+
 O caso 2D-2 de Schäfer e Turek (1996) é um cilindro de diâmetro $D = 0{,}1$ m num canal de 2,2 × 0,41 m, com entrada parabólica de velocidade média 1 m/s e $Re = 100$. Para rodar:
 
 ```
@@ -216,6 +223,40 @@ O terceiro argumento escolhe o contorno: `curvo` (padrão) ou `degraus`. Resulta
 Com degraus, $C_{D,max}$ fica cerca de 3 % acima da referência e não melhora ao refinar a grade, um desvio típico da superfície em escada (Mei et al., 2002). Com contornos curvos, o erro de $C_{D,max}$ cai para 1 % com D = 20 células e entra na faixa de referência com D = 30. O Strouhal fica dentro da faixa nos dois casos.
 
 $C_{L,max}$ fica cerca de 3 % abaixo da referência com contornos curvos e também não muda ao refinar, o que indica outra fonte de erro além da geometria. Uma candidata é a compressibilidade artificial: com a velocidade de rede reduzida à metade (Mach de rede 0,07), $C_{L,max}$ sobe para 0,98 e $C_{D,max}$ cai para 3,25 com D = 20 células. A boa concordância de $C_{L,max}$ com degraus vinha, provavelmente, em parte de erros que se compensavam.
+
+### 4.2 Temperatura e empuxo: cavidade aquecida
+
+A cavidade quadrada diferencialmente aquecida de de Vahl Davis (1983) é o caso de referência usual para convecção natural. A parede esquerda fica a $T_0 + \Delta T/2$, a direita a $T_0 - \Delta T/2$, o teto e o chão são isolados, todas as paredes são sem deslizamento, a gravidade aponta para baixo e $Pr = 0{,}71$. O escoamento depende só do número de Rayleigh,
+
+$$Ra = \frac{g\beta\Delta T\,H^3}{\nu\alpha} .$$
+
+As velocidades são adimensionalizadas por $\alpha/H$: $u_{max}$ é a maior velocidade horizontal na linha vertical central ($x = H/2$) e $v_{max}$ a maior velocidade vertical na linha horizontal central ($y = H/2$). O número de Nusselt local é $Nu = (H/\Delta T)(u T/\alpha - \partial T/\partial x)$, com $x$ e $T$ dimensionais; $\overline{Nu}$ é a sua média na cavidade e $Nu_0$ a média na parede quente.
+
+No script, as paredes laterais são colunas de células sólidas com temperatura imposta (anti-bounce-back), o teto e o chão são a borda do domínio (bounce-back de $f$ e de $g$), e a velocidade de queda livre $U = \sqrt{g\beta\Delta T H}$ vale $0{,}1\,c_s$ em unidades de rede. Daí $\nu = UH\sqrt{Pr/Ra}$ e $\alpha = \nu/Pr$. A LES fica desligada. O cálculo marcha no tempo até que $\overline{Nu}$ e $u_{max}$ variem menos de $10^{-5}$ (relativo) entre verificações. O fluxo de calor em cada face vertical entre células usa a média de $u$ e $T$ das duas células e diferença central para a condução; nas paredes, o gradiente usa um polinômio de 2º grau que passa pela temperatura da parede (no meio do link) e pelas duas primeiras células. Para rodar:
+
+```
+npm run validar:termica          # Ra = 1e3 a 1e6, grades da tabela abaixo
+npm run validar:ci               # Ra = 1e3 a 1e5 em grades menores (cerca de 1,5 min), roda em cada PR
+```
+
+| $Ra$ | Grandeza | Simulador | Referência | Desvio |
+|---|---|---|---|---|
+| $10^3$ (64 × 64) | $\overline{Nu}$ | 1,118 | 1,118 | 0,0 % |
+| | $Nu_0$ | 1,118 | 1,117 | +0,1 % |
+| | $u_{max}$ ($y$) | 3,649 (0,813) | 3,649 (0,813) | 0,0 % |
+| | $v_{max}$ ($x$) | 3,697 (0,179) | 3,697 (0,178) | 0,0 % |
+| $10^4$ (96 × 96) | $\overline{Nu}$ | 2,246 | 2,243 | +0,1 % |
+| | $Nu_0$ | 2,246 | 2,238 | +0,4 % |
+| | $u_{max}$ ($y$) | 16,183 (0,823) | 16,178 (0,823) | 0,0 % |
+| | $v_{max}$ ($x$) | 19,632 (0,119) | 19,617 (0,119) | +0,1 % |
+| $10^5$ (160 × 160) | $\overline{Nu}$ | 4,525 | 4,519 | +0,1 % |
+| | $Nu_0$ | 4,526 | 4,509 | +0,4 % |
+| | $u_{max}$ ($y$) | 34,754 (0,855) | 34,73 (0,855) | +0,1 % |
+| | $v_{max}$ ($x$) | 68,678 (0,066) | 68,59 (0,066) | +0,1 % |
+
+Todos os desvios ficam abaixo de 1 %. A solução de referência foi obtida por diferenças finitas em grades sucessivamente refinadas, com extrapolação de Richardson (de Vahl Davis, 1983). Na solução de referência, $\overline{Nu}$ e $Nu_0$ diferem entre si em até 0,2 %; aqui as duas paredes e todas as linhas verticais dão o mesmo Nusselt, porque o LBM conserva a energia exatamente no regime permanente. O CI usa grades menores (48, 64 e 96 células) e falha se algum desvio passar de 3 % no Nusselt ou de 4 % nas velocidades; nessas grades os desvios ficam abaixo de 0,6 %.
+
+Esta validação mostrou dois erros no termo de força do núcleo, já corrigidos: a parte ímpar era multiplicada por $(1-\omega^+/2)$ em vez de $(1-\omega^-/2)$, o que reduzia o empuxo efetivo pelo fator $1 + (\omega^- - \omega^+)/2$ (de 40 a 70 % a menos nos casos acima), e faltava o termo da direção de repouso, o que fazia a massa crescer cerca de $2\times10^{-8}$ por passo onde havia empuxo. Cenas com gravidade e diferenças de temperatura têm agora correntes de convecção mais fortes que antes da correção.
 
 A separação entre interface e cálculo (seção 2.7) é conferida por um teste próprio, que deve dar resultado idêntico em todos os cenários:
 
@@ -293,6 +334,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
 - Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
+- de Vahl Davis, G. (1983). Natural convection of air in a square cavity: a bench mark numerical solution. *International Journal for Numerical Methods in Fluids*, 3(3), 249-264.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.

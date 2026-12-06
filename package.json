@@ -7,7 +7,11 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "validar": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8 && node src/simuladores/simulador-de-ar/validacao/motor.js"
+    "validar": "npm run validar:escoamento && npm run validar:motor && npm run validar:ci",
+    "validar:escoamento": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8",
+    "validar:motor": "node src/simuladores/simulador-de-ar/validacao/motor.js",
+    "validar:termica": "node src/simuladores/simulador-de-ar/validacao/cavidade-termica.js",
+    "validar:ci": "node src/simuladores/simulador-de-ar/validacao/cavidade-termica.js 1e3 1e4 1e5 --rapido"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
