@@ -24,6 +24,7 @@ Com ele dá para:
 | `js/trabalhador.js` | Web Worker que roda o motor fora da linha de execução da interface |
 | `js/execucao.js` | cria o Worker ou, se não for possível, roda o motor na própria página |
 | `js/cenarios.js` | cenários prontos |
+| `js/carros.js` | habitáculos de carros reais em corte (geometria a partir das medidas publicadas) |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
@@ -38,7 +39,7 @@ O ar é tratado como fluido newtoniano incompressível. Valem a continuidade e o
 
 $$\nabla\cdot\mathbf u = 0,\qquad \frac{\partial \mathbf u}{\partial t} + (\mathbf u\cdot\nabla)\mathbf u = -\frac{1}{\rho_0}\nabla p + \nu\nabla^2\mathbf u + \mathbf f .$$
 
-A hipótese de incompressibilidade é adequada para número de Mach $Ma = U/c \lesssim 0{,}3$. No ar a 20 °C ($c \approx 343$ m/s), isso vale até cerca de 100 m/s, o que inclui o vento de furacão do cenário pronto.
+A hipótese de incompressibilidade é adequada para número de Mach $Ma = U/c \lesssim 0{,}3$. No ar a 20 °C ($c \approx 343$ m/s), isso vale até cerca de 100 m/s, o que cobre com folga todos os cenários prontos (o mais rápido é o túnel de vento, a 30 m/s).
 
 A temperatura é transportada por advecção e difusão:
 
@@ -209,7 +210,7 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 
 ## 5. Limitações
 
-1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte central de um carro ignora o ar que passa pelas laterais. Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
+1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte de um carro ignora o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
 2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
 3. **Geometria em escada.** As paredes curvas e diagonais são aproximadas por células. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais.
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
@@ -218,8 +219,63 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
 8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum. Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
 
-## 6. Referências
+## 6. Cenários de carros
 
+Os três cenários de carro mostram o habitáculo em corte longitudinal, no plano vertical que passa pelo eixo do banco do motorista: painel, para-brisa, teto, vidro traseiro, bancos, volante e ocupantes. A geometria é gerada em `js/carros.js` a partir das medidas publicadas de cada modelo.
+
+### 6.1 Medidas usadas
+
+| Medida (SAE J1100) | VW Golf GTI, 7ª geração (2021) | Toyota Corolla sedã, 12ª geração (2024) | Jeep Compass, 2ª geração (2024) |
+|---|---|---|---|
+| Altura total | 1468 mm | 1435 mm | 1646 mm |
+| Distância entre eixos | 2631 mm | 2700 mm | 2637 mm |
+| Espaço para a cabeça, dianteiro (H61) | 975 mm | 973 mm | 996 mm |
+| Espaço para a cabeça, traseiro (H63) | 968 mm | 942 mm | 978 mm |
+| Espaço para as pernas, dianteiro (L34) | 1046 mm | 1067 mm | 1046 mm |
+| Espaço para as pernas, traseiro (L51) | 904 mm | 884 mm | 973 mm |
+
+Os valores são os da versão norte-americana de cada modelo, publicados em polegadas no padrão SAE J1100 e reunidos pelo iSeeCars (ver referências). O Corolla e o Compass vendidos no Brasil usam a mesma plataforma e carroceria.
+
+### 6.2 Como a geometria é montada
+
+Pela norma SAE J1100, o espaço para a cabeça (H61) é a distância do ponto H (articulação do quadril do manequim de referência) até o forro, medida numa linha inclinada 8° para trás da vertical, mais 102 mm. O espaço para as pernas (L34, L51) é a distância do tornozelo ao ponto H, mais 254 mm. Com isso:
+
+1. o forro fica 35 mm abaixo da altura total (chapa do teto mais forro, estimado);
+2. o ponto H do motorista fica abaixo do forro pela distância de H61 menos 102 mm, ao longo da linha de 8°;
+3. o assoalho fica abaixo do ponto H pela altura do assento (estimada: 280 mm no Golf, 260 mm no Corolla, 340 mm no Compass, valores típicos de hatch, sedã e SUV);
+4. o ponto H traseiro sai do H63 da mesma forma, com o forro um pouco mais baixo atrás da cabeça do motorista (queda estimada de 25 a 55 mm);
+5. os tornozelos ficam à distância de L34 e L51 menos 254 mm dos pontos H; o pé do passageiro de trás fica 200 mm atrás do ponto H do motorista, sob o banco da frente (estimado);
+6. o para-brisa sai do forro 420 mm à frente do ponto H do motorista, com inclinação estimada por fotos de perfil (60° da vertical no Golf, 62° no Corolla, 57° no Compass). O painel, o volante e os bancos têm medidas típicas.
+
+Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, canela de 450 mm, cabeça com 190 mm de diâmetro, encosto inclinado 25° (27° atrás).
+
+### 6.3 Condições de cada cenário
+
+| Cenário | Saídas de ar | Temperaturas |
+|---|---|---|
+| Golf, ar-condicionado após o carro ficar no sol | painel 4 m/s e desembaçador 2 m/s, a 10 °C | ar externo 38 °C; ar interno inicial 47 °C, painel 69 °C e bancos 51 °C, valores medidos por Vanos et al. (2018) após 1 h ao sol; pele 34 °C, roupa 32 °C |
+| Corolla, desembaçamento no inverno | desembaçador 4 m/s a 40 °C | ar externo e interno 5 °C; para-brisa 2 °C; pele 34 °C, roupa 25 °C |
+| Compass, ventilação com dois ocupantes | painel 4 m/s a 14 °C | ar externo e interno 32 °C; pele 34 °C, roupa 32 °C |
+
+As velocidades ficam na faixa usual de saídas de ventilação de carros, alguns metros por segundo. Arpino et al. (2022) usam vazões de 43 a 432 m³/h numa cabine de carro grande, com metade da vazão no desembaçador quando ele está ligado. O ar sai da cabine por uma abertura na traseira, como nas válvulas de alívio de pressão dos carros reais: na tampa do porta-malas (hatch e SUV) ou numa grade da tampa traseira, rumo ao porta-malas (sedã). Arpino et al. (2022) também põem a saída atrás do banco traseiro.
+
+No Golf, as maiores diferenças em relação ao ar externo (painel a 69 °C e jato a 10 °C contra 38 °C) dão $\beta\,|T - T_0| \approx 0{,}1$, no limite em que a aproximação de Boussinesq ainda é aceitável (seção 1.1).
+
+O jato do desembaçador sai 6° mais inclinado que o vidro: bate nele e segue colado (efeito Coanda), como num bocal real.
+
+### 6.4 Simplificações do corte 2D
+
+- No corte, o tronco, as pernas e os bancos formam barreiras contínuas, como paredes. No carro real o ar passa pelos lados das pessoas e dos bancos. Para não fechar o caminho do ar, a estrutura sob o assento foi omitida e os pés ficam 65 mm acima do assoalho. Sem isso o ar teria de passar por frestas de poucos milímetros e aceleraria de forma irreal.
+- O volante aparece como a coluna de direção e dois pontos do aro (em cima e embaixo), que é o que o plano de corte atravessa.
+- A saída de ar do painel do lado do motorista está no mesmo plano do motorista. As saídas centrais e as laterais ficam fora do corte.
+- Superfícies com temperatura fixa (painel ao sol, para-brisa frio, pele) não trocam calor por radiação nem aquecem ou esfriam com o tempo (seção 5, item 5).
+- O Reynolds simulado fica na ordem de $10^3$, contra cerca de $3\times10^5$ no ar real ($U = 4$ m/s, $L \approx 1{,}1$ m) (seção 3). Os jatos espalham mais rápido que no carro.
+
+O resultado serve para ver o caminho do ar e a estratificação térmica na cabine (ar frio acumulado nos pés com o desembaçador, ar quente preso no teto e atrás). Não serve para prever temperaturas exatas.
+
+## 7. Referências
+
+- Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
@@ -227,17 +283,22 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 - Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
+- iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
+- iSeeCars. 2024 Jeep Compass dimensions. https://www.iseecars.com/car/2024-jeep-compass-dimensions (acesso em 6 dez. 2026).
+- iSeeCars. 2024 Toyota Corolla dimensions. https://www.iseecars.com/car/2024-toyota-corolla-dimensions (acesso em 6 dez. 2026).
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
+- SAE International (2009). *J1100: Motor Vehicle Dimensions*. Warrendale: SAE.
 - Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
 - Skordos, P. A. (1993). Initial and boundary conditions for the lattice Boltzmann method. *Physical Review E*, 48(6), 4823-4842.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
 - Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
+- Vanos, J. K.; Middel, A.; Poletti, M. N.; Selover, N. J. (2018). Evaluating the impact of solar radiation on pediatric heat balance within enclosed, hot vehicles. *Temperature*, 5(3), 276-292.
 - White, F. M. (2006). *Viscous Fluid Flow*. 3. ed. McGraw-Hill.
 - White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
