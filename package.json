@@ -1,0 +1,15 @@
+{
+  "name": "simulators",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Aplicativo que reúne simuladores físicos interativos",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "validar": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

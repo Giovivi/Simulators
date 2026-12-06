@@ -544,9 +544,10 @@
     };
     leitor.readAsDataURL(arquivo);
   }
-  function lerMetros(txt, padrao) { var r = prompt(txt, padrao); if (r === null) return null; var v = parseFloat(String(r).replace(',', '.')); return isFinite(v) && v > 0 ? v : null; }
   function importarPlanta(lum, w, h, url) {
-    var largura = lerMetros('Largura real da planta, em metros:', '12'); if (!largura) return;
+    Plataforma.pedirNumero('Largura real da planta, em metros:', '12').then(function (largura) { if (largura) aplicarPlanta(lum, w, h, url, largura); });
+  }
+  function aplicarPlanta(lum, w, h, url, largura) {
     var esc = largura / w, margem = Math.max(2, largura * 0.2);
     guardarHistorico(true);
     E.cfg.largura = +(largura + 2 * margem).toFixed(2); E.cfg.altura = +(h * esc + 2 * margem).toFixed(2);
@@ -561,7 +562,9 @@
     avisar('Planta importada (vista de cima, gravidade desligada). Ajuste o limiar e a espessura mínima de parede no painel. Use Vão para abrir portas e janelas, ou desenhe Saídas de ar e Aberturas nas janelas.', true);
   }
   function importarPerfil(lum, w, h) {
-    var comp = lerMetros('Comprimento real do veículo, em metros:', '4.2'); if (!comp) return;
+    Plataforma.pedirNumero('Comprimento real do veículo, em metros:', '4.2').then(function (comp) { if (comp) aplicarPerfil(lum, w, h, comp); });
+  }
+  function aplicarPerfil(lum, w, h, comp) {
     var e = { tipo: 'mascara', x0: 0, y0: 0, esc: 1, mw: w, mh: h, limiar: 128, espMin: 0, inverter: false, temp: null, preencher: true };
     Object.defineProperty(e, '_lum', { value: lum, enumerable: false });
     limiarizar(e);
@@ -889,7 +892,10 @@
   }
 
   // ---------------- arquivos ----------------
-  function baixar(nome, conteudo, tipo) { var b = conteudo instanceof Blob ? conteudo : new Blob([conteudo], { type: tipo }); var a = el('a', { href: URL.createObjectURL(b), download: nome }); document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+  function baixar(nome, conteudo, tipo) {
+    Plataforma.salvar(nome, conteudo, tipo).then(function (ok) { if (ok && Plataforma.noAplicativo) avisar('Arquivo salvo.', true); })
+      .catch(function (e) { avisar('Não foi possível salvar o arquivo: ' + e); });
+  }
   function exportarCSV() {
     var F = fonteDados(), esc = E.esc, c = E.cfg, N = F.nx * F.ny, vel = Visual.campo('velocidade', F, esc, c), p = Visual.campo('pressao', F, esc, c), w = Visual.campo('vorticidade', F, esc, c);
     var linhas = ['# Simulador de ar (LBM D2Q9). t = ' + E.tempo.toFixed(5) + ' s' + (E.media ? ', média de ' + E.nMedia + ' quadros' : '') + '. y medido de baixo para cima. Pressão relativa a p0.',

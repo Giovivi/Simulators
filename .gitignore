@@ -19,3 +19,7 @@ saidas/
 
 # Configuração local do Claude Code
 .claude/settings.local.json
+
+# Tauri e Rust
+src-tauri/target/
+src-tauri/gen/schemas/

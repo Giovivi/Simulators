@@ -1,6 +1,6 @@
 # Simulador de ar
 
-Simulador interativo de escoamento de ar em duas dimensões, baseado no método de Lattice Boltzmann (LBM). Ele roda no navegador sem instalação: basta abrir `index.html` com duplo clique. Não usa bibliotecas externas nem acesso à internet.
+Simulador interativo de escoamento de ar em duas dimensões, baseado no método de Lattice Boltzmann (LBM). Faz parte do aplicativo Simuladores e é aberto pela tela inicial do aplicativo. Não usa bibliotecas externas nem acesso à internet.
 
 Com ele dá para:
 
@@ -22,6 +22,8 @@ Com ele dá para:
 | `js/cenarios.js` | cenários prontos |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/app.js` | interface: ferramentas, painel, laço de simulação |
+| `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
+| `capa.png` | imagem do cartão na tela inicial |
 | `validacao/benchmark.js` | teste de validação (Schäfer e Turek, 1996), roda com Node.js |
 
 ## 1. Modelo físico
@@ -129,7 +131,7 @@ Outros adimensionais exibidos: número de Prandtl $Pr = \nu/\alpha$, número de 
 O caso 2D-2 de Schäfer e Turek (1996) é um cilindro de diâmetro $D = 0{,}1$ m num canal de 2,2 × 0,41 m, com entrada parabólica de velocidade média 1 m/s e $Re = 100$. Para rodar:
 
 ```
-node simulador-de-ar/validacao/benchmark.js 440 8
+node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8
 ```
 
 | Grandeza | Simulador (440 × 82 células, D = 20 células) | Referência |

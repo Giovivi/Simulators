@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simuladores</title>
+<link rel="stylesheet" href="inicio.css">
+</head>
+<body>
+<aside class="lateral">
+  <div class="marca">
+    <img src="logo.png" alt="" width="36" height="36">
+    <span>Simuladores</span>
+  </div>
+  <nav id="areas" aria-label="Áreas"></nav>
+  <p class="versao">Versão 0.1.0</p>
+</aside>
+
+<main class="conteudo">
+  <header class="topo">
+    <div>
+      <h1 id="titulo">Todos os simuladores</h1>
+      <p id="contagem" class="suave"></p>
+    </div>
+    <input id="busca" type="search" placeholder="Buscar simulador" aria-label="Buscar simulador">
+  </header>
+  <section id="lista" class="lista"></section>
+  <p id="vazio" class="suave vazio" hidden>Nenhum simulador encontrado.</p>
+</main>
+
+<script src="simuladores/catalogo.js"></script>
+<script src="inicio.js"></script>
+</body>
+</html>

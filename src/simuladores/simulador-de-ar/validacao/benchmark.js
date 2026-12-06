@@ -2,7 +2,7 @@
  * canal 2,2 m x 0,41 m, cilindro D = 0,1 m centrado em (0,2; 0,2), entrada parabólica com
  * Umax = 1,5 m/s (velocidade média 1 m/s), nu = 1e-3 m^2/s, Re = U_med*D/nu = 100.
  * Valores de referência: C_D,max = 3,22 a 3,24; C_L,max = 0,99 a 1,01; St = 0,295 a 0,305.
- * Uso: node simulador-de-ar/validacao/benchmark.js [celulas_na_largura] [tempo_s]   (padrão 440 e 8) */
+ * Uso: node src/simuladores/simulador-de-ar/validacao/benchmark.js [celulas_na_largura] [tempo_s]   (padrão 440 e 8) */
 var caminho = require('path').join(__dirname, '..', 'js');
 global.LBM = require(caminho + '/lbm.js');
 global.Cena = require(caminho + '/cena.js');

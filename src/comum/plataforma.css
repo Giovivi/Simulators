@@ -1,0 +1,8 @@
+/* Caixa de diálogo usada por Plataforma.pedirNumero. */
+.plataforma-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+.plataforma-caixa { background: #1b2230; color: #e6e9ef; border: 1px solid #2f3a4d; border-radius: 10px; padding: 18px; width: min(360px, 90vw); display: flex; flex-direction: column; gap: 10px; font: 14px system-ui, sans-serif; }
+.plataforma-caixa input { font: inherit; padding: 8px; border-radius: 6px; border: 1px solid #3a475e; background: #0f141c; color: inherit; }
+.plataforma-erro { color: #ff8a80; margin: 0; }
+.plataforma-botoes { display: flex; justify-content: flex-end; gap: 8px; }
+.plataforma-botoes button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid #3a475e; background: #263042; color: inherit; cursor: pointer; }
+.plataforma-botoes button[type="submit"] { background: #8fd3ff; color: #0b1220; border-color: #8fd3ff; }
