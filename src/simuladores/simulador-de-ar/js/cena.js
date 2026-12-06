@@ -47,6 +47,21 @@ var Cena = (function () {
   }
   var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1 };
 
+  /* Propriedades do ar seco a pressão p (padrão: 1 atm) e temperatura T em °C.
+   * Densidade pela equação dos gases ideais, rho = p/(R T).
+   * Viscosidade dinâmica e condutividade térmica pela lei de Sutherland,
+   * q = q0 (T/T0)^(3/2) (T0 + S)/(T + S), com as constantes da Tabela 1-2 de White (2006):
+   * mu0 = 1,716e-5 Pa.s, S = 111 K; k0 = 0,0241 W/(m.K), S = 194 K; T0 = 273 K.
+   * cp = 1006 J/(kg.K), praticamente constante entre -20 e 60 °C (Incropera et al., 2007, Tabela A.4). */
+  var R_AR = 287.05, P_ATM = 101325, CP_AR = 1006;
+  function propriedadesAr(Tc, p) {
+    var T = Tc + 273.15, P = p || P_ATM, r = T / 273;
+    var rho = P / (R_AR * T);
+    var mu = 1.716e-5 * Math.pow(r, 1.5) * (273 + 111) / (T + 111);
+    var k = 0.0241 * Math.pow(r, 1.5) * (273 + 194) / (T + 194);
+    return { rho: rho, mu: mu, nu: mu / rho, k: k, cp: CP_AR, alfa: k / (rho * CP_AR), Pr: mu * CP_AR / k, beta: 1 / T };
+  }
+
   /* Escalas: dx (m), dt (s), conversões. */
   function escalas(cfg, elementos, fator) {
     var nx = cfg.nx, dx = cfg.largura / nx, ny = Math.max(8, Math.round(cfg.altura / dx));
@@ -194,7 +209,7 @@ var Cena = (function () {
   // passos da rampa de partida das fontes: alguns tempos de travessia acústica do domínio (c_s = 1/sqrt(3))
   function passosRampa(sol) { return Math.round(4 * Math.sqrt(3) * Math.max(sol.nx, sol.ny)); }
 
-  return { passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
+  return { propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
     alturaProjetada: alturaProjetada, SOLIDOS: SOLIDOS, U_REDE: U_REDE, TAU_MIN: TAU_MIN };
 })();
 if (typeof module !== 'undefined') module.exports = Cena;
