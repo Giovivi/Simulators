@@ -198,7 +198,8 @@ var Carros = (function () {
     var sa = P(g.saida[0]), sb = P(g.saida[1]);
     els.push({ tipo: 'abertura', x1: sa[0], y1: sa[1], x2: sb[0], y2: sb[1], nome: 'saída de ar da cabine (alívio de pressão)' });
 
-    var cfg = { largura: W, altura: Hd, nx: Math.round(W / 0.0095), nu: 1.51e-5, alfa: 2.14e-5, T0: op.T0, Tinicial: op.Tinicial, gravidade: true, les: true,
+    var ar = Cena.propriedadesAr(op.T0); // ar na temperatura externa (gás ideal e Sutherland, seção 1)
+    var cfg = { largura: W, altura: Hd, nx: Math.round(W / 0.0095), nu: ar.nu, alfa: ar.alfa, T0: op.T0, Tinicial: op.Tinicial, gravidade: true, les: true,
       uRef: 1, Lc: (g.tetoF - g.piso) / 1000, termico: true };
     return { cfg: cfg, elementos: els, geometria: g, modelo: m };
   }

@@ -3,8 +3,12 @@ var Cenarios = (function () {
   'use strict';
   var Carros = typeof module !== 'undefined' ? require('./carros.js') : window.Carros;
   function base(o) {
-    var c = { largura: 2, altura: 1, nx: 300, nu: 1.51e-5, alfa: 2.14e-5, T0: 20, gravidade: false, les: true, uRef: 1, Lc: 0.1, termico: true };
+    var c = { largura: 2, altura: 1, nx: 300, T0: 20, gravidade: false, les: true, uRef: 1, Lc: 0.1, termico: true };
     for (var k in o) c[k] = o[k];
+    // sem fluido próprio, o cenário usa as propriedades do ar na temperatura ambiente
+    var ar = Cena.propriedadesAr(c.T0);
+    if (c.nu == null) c.nu = ar.nu;
+    if (c.alfa == null) c.alfa = ar.alfa;
     return c;
   }
   function fonte(x1, y1, x2, y2, vel, ang, extra) {

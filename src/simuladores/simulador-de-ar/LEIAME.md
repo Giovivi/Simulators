@@ -43,7 +43,25 @@ $$\frac{\partial T}{\partial t} + \mathbf u\cdot\nabla T = \alpha\nabla^2 T .$$
 
 Quando a gravidade está ligada, o empuxo entra pela aproximação de Boussinesq, $\mathbf f = -\beta (T - T_0)\,\mathbf g$, com $\beta = 1/T_0$ (gás ideal, $T_0$ em kelvin). Essa aproximação vale para $\beta\,\Delta T \ll 1$, o que dá diferenças de algumas dezenas de kelvin em torno da temperatura ambiente. Na vista de cima (plantas) a gravidade fica perpendicular ao plano e deve ser desligada.
 
-Propriedades padrão do ar a 20 °C: $\nu = 1{,}51\times10^{-5}$ m²/s, $\alpha = 2{,}14\times10^{-5}$ m²/s ($Pr \approx 0{,}71$) e $\rho = p/(R T_0)$ com $R = 287{,}05$ J/(kg·K).
+### 1.1 Temperatura do ambiente e propriedades do ar
+
+A temperatura do ambiente $T_0$, ajustada no painel "Ar do ambiente", tem três papéis:
+
+1. é a temperatura inicial de todo o ar do domínio. Ao mudá-la, o escoamento é reiniciado, o que permite definir a sala a 30 °C, por exemplo, e então ligar uma saída de ar a 17 °C;
+2. é a temperatura de referência da aproximação de Boussinesq, em torno da qual o empuxo é calculado;
+3. é a temperatura das saídas de ar e das superfícies que não têm temperatura própria.
+
+As propriedades do ar seco a 1 atm ($p = 101\,325$ Pa) são calculadas em $T_0$. A densidade vem da equação dos gases ideais, $\rho = p/(R T)$, com $R = 287{,}05$ J/(kg·K). A viscosidade dinâmica e a condutividade térmica seguem a lei de Sutherland (1893), com as constantes de White (2006, Tabela 1-2):
+
+$$\mu = \mu_0\left(\frac{T}{T_r}\right)^{3/2}\frac{T_r + S_\mu}{T + S_\mu},\qquad k = k_0\left(\frac{T}{T_r}\right)^{3/2}\frac{T_r + S_k}{T + S_k},$$
+
+com $T_r = 273$ K, $\mu_0 = 1{,}716\times10^{-5}$ Pa·s, $S_\mu = 111$ K, $k_0 = 0{,}0241$ W/(m·K) e $S_k = 194$ K. Daí $\nu = \mu/\rho$ e $\alpha = k/(\rho c_p)$, com $c_p = 1006$ J/(kg·K), praticamente constante nessa faixa de temperatura. A 20 °C, isso dá $\rho = 1{,}204$ kg/m³, $\nu = 1{,}51\times10^{-5}$ m²/s, $\alpha = 2{,}12\times10^{-5}$ m²/s e $Pr = 0{,}71$. Entre -20 e 50 °C, os valores ficam a menos de 2 % dos tabelados por Incropera et al. (2007, Tabela A.4).
+
+As propriedades são avaliadas uma vez, em $T_0$, e valem para todo o domínio. A variação de $\nu$ e $\alpha$ com a temperatura local, dentro de um jato frio, por exemplo, é desprezada, o que é coerente com a aproximação de Boussinesq (Gray e Giorgini, 1976). O painel de grandezas mostra $\beta\,\max|T - T_0|$, a maior variação relativa de densidade, e a destaca acima de 0,1 (cerca de 30 K de diferença em relação ao ambiente). Para o ar, Gray e Giorgini (1976) estimam que o erro da aproximação chega a cerca de 10 % com diferenças dessa ordem.
+
+No mapa de temperatura, a escala de cores vai da menor à maior temperatura imposta (ar inicial, saídas de ar e superfícies). Como não há fontes de calor no interior do ar, a temperatura fica entre esses extremos (princípio do máximo da equação de advecção-difusão), e as cores mantêm o mesmo significado ao longo da simulação.
+
+Se o cenário ou a pessoa definir outro fluido em "Fluido e domínio" (outra viscosidade ou outro Reynolds), mudar $T_0$ não altera esse fluido, e o painel avisa que as propriedades em uso não são as do ar naquela temperatura.
 
 ## 2. Método numérico
 
@@ -122,6 +140,8 @@ $$\Delta t = \frac{\Delta x\,u_{rede}}{U_{max}},\qquad \nu_{rede} = \nu\frac{\De
 
 O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum ponto (velocidade de rede acima de 0,17), por exemplo em vãos estreitos ou em quinas.
 
+**Limitador de velocidade.** Como salvaguarda de estabilidade, o núcleo limita a velocidade usada na colisão a $|\mathbf u|^2 \le 0{,}12$ em unidades de rede, isto é, $|\mathbf u| \le 0{,}35$, Mach de rede de cerca de 0,6. Acima disso, $\mathbf u$ é reescalado mantendo a direção. Esse corte não faz parte do método: o equilíbrio passa a ter quantidade de movimento $\rho\mathbf u_{lim} \ne \sum_k f_k\mathbf e_k$, então a colisão deixa de conservar quantidade de movimento na célula, ao contrário do que exige o operador de colisão (Krüger et al., 2017, cap. 3). Ali, e na vizinhança para onde as populações se propagam, o resultado deixa de ser solução de Navier-Stokes. Mesmo antes do corte, com Mach de rede acima de 0,3 o erro de compressibilidade, de ordem $Ma^2$, já não é desprezível. O controle automático do passo de tempo normalmente evita o corte; ele ainda pode ocorrer em transientes entre duas verificações ou quando o fator $f$ já chegou ao limite inferior. O simulador registra as células em que o corte agiu nos últimos 400 passos, marca-as em verde sobre o mapa, mostra um aviso na tela e a linha "Células com velocidade limitada" no painel Grandezas.
+
 **Tamanho do domínio.** A largura $L_x$ e a altura $L_y$ são definidas em metros no painel Tamanho do domínio e escala. Como $N_x$ fica fixo, mudar a largura muda $\Delta x$: um domínio maior com a mesma resolução tem células maiores, e detalhes menores que cerca de $2\Delta x$ deixam de ser resolvidos. Há dois modos:
 
 - *Manter os objetos*: os objetos conservam tamanho e posição em relação ao canto inferior esquerdo (chão e parede da esquerda). Elementos encostados na borda direita ou no teto acompanham essa borda, e os que vão de uma borda à oposta são esticados.
@@ -166,7 +186,8 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
-7. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
+7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
+8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução. Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum.
 
 ## 6. Cenários de carros
 
@@ -208,6 +229,8 @@ Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, 
 
 As velocidades ficam na faixa usual de saídas de ventilação de carros, alguns metros por segundo. Arpino et al. (2022) usam vazões de 43 a 432 m³/h numa cabine de carro grande, com metade da vazão no desembaçador quando ele está ligado. O ar sai da cabine por uma abertura na traseira, como nas válvulas de alívio de pressão dos carros reais: na tampa do porta-malas (hatch e SUV) ou numa grade da tampa traseira, rumo ao porta-malas (sedã). Arpino et al. (2022) também põem a saída atrás do banco traseiro.
 
+No Golf, as maiores diferenças em relação ao ar externo (painel a 69 °C e jato a 10 °C contra 38 °C) dão $\beta\,|T - T_0| \approx 0{,}1$, no limite em que a aproximação de Boussinesq ainda é aceitável (seção 1.1).
+
 O jato do desembaçador sai 6° mais inclinado que o vidro: bate nele e segue colado (efeito Coanda), como num bocal real.
 
 ### 6.4 Simplificações do corte 2D
@@ -227,7 +250,9 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
+- Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
+- Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
 - iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
 - iSeeCars. 2024 Jeep Compass dimensions. https://www.iseecars.com/car/2024-jeep-compass-dimensions (acesso em 6 dez. 2026).
 - iSeeCars. 2024 Toyota Corolla dimensions. https://www.iseecars.com/car/2024-toyota-corolla-dimensions (acesso em 6 dez. 2026).
@@ -240,7 +265,9 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
+- Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
 - Vanos, J. K.; Middel, A.; Poletti, M. N.; Selover, N. J. (2018). Evaluating the impact of solar radiation on pediatric heat balance within enclosed, hot vehicles. *Temperature*, 5(3), 276-292.
+- White, F. M. (2006). *Viscous Fluid Flow*. 3. ed. McGraw-Hill.
 - White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
 - Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.
