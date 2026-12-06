@@ -1,10 +1,10 @@
 # Simulators
 
-Coleção de simuladores físicos interativos. Cada simulador fica na sua própria pasta, com código, documentação técnica e validação.
+Aplicativo que reúne vários simuladores físicos interativos, para computador e, mais adiante, celular. A base do aplicativo ainda está em definição; por enquanto cada simulador fica na sua própria pasta, com código, documentação técnica e validação.
 
 ## Simuladores
 
-| Pasta | Descrição | Como abrir |
+| Pasta | Descrição | Como testar durante o desenvolvimento |
 |---|---|---|
 | [`simulador-de-ar/`](simulador-de-ar/) | Escoamento de ar 2D pelo método de Lattice Boltzmann (D2Q9, TRT, LES de Smagorinsky, temperatura e empuxo de Boussinesq). Ventilação de ambientes, plantas, túnel de vento. | Abrir `simulador-de-ar/index.html` no navegador |
 

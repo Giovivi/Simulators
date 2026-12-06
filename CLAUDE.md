@@ -1,6 +1,8 @@
 # Simulators
 
-Coleção de simuladores físicos interativos que rodam no navegador. Cada simulador é independente e fica numa pasta própria na raiz (por exemplo `simulador-de-ar/`).
+Aplicativo único que reúne vários simuladores físicos interativos. O alvo é um app instalável para computador (Windows, macOS, Linux) e, mais adiante, para celular (Android, iOS). Os simuladores não devem ser distribuídos como páginas abertas no navegador.
+
+Estado atual: a base do aplicativo (stack e empacotamento) ainda está em decisão. Por enquanto cada simulador é independente, escrito em HTML, CSS e JavaScript puro, e fica numa pasta própria na raiz (por exemplo `simulador-de-ar/`). Abrir o `index.html` no navegador serve apenas para desenvolvimento e teste.
 
 ## Estrutura de cada simulador
 
@@ -11,7 +13,8 @@ Coleção de simuladores físicos interativos que rodam no navegador. Cada simul
 
 ## Regras
 
-- Sem dependências externas, sem build e sem acesso à internet. O simulador deve abrir com duplo clique no `index.html`.
+- Sem dependências externas nem acesso à internet dentro dos simuladores.
+- Pense no celular: interface que funcione com toque e em tela pequena, e custo de cálculo que caiba num aparelho móvel (resolução de grade ajustável).
 - Os arquivos do núcleo que a validação importa (no simulador de ar: `lbm.js`, `cena.js`, `cenarios.js`) precisam funcionar tanto no navegador (variável global) quanto no Node.js (`if (typeof module !== 'undefined') module.exports = ...`). Não use APIs do navegador neles.
 - Código, comentários, interface e documentação em português do Brasil.
 - Textos claros e diretos, sem emojis.
