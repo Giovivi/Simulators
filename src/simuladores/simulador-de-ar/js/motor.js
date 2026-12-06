@@ -62,7 +62,10 @@ var Motor = (function () {
     }
   }
 
+  var JANELA_CORTE = 400; // passos durante os quais uma célula limitada pelo núcleo continua marcada na interface
+
   function Nucleo() {
+    this.ultimoCorte = 0; // último passo em que o núcleo limitou a velocidade em alguma célula
     this.sol = null; this.id = 0; this.tempo = 0; this.rampa = 1; this.esc = null;
     this.fases = {}; this.reserva = []; // fases da turbulência por saída de ar; vetores devolvidos pela interface para reuso
   }
@@ -70,7 +73,7 @@ var Motor = (function () {
   Nucleo.prototype.configurar = function (m) {
     var sol = this.sol, i, k;
     if (m.novo || !sol || sol.nx !== m.nx || sol.ny !== m.ny) {
-      sol = this.sol = new LBM.Solver(m.nx, m.ny); this.tempo = 0; this.reserva = []; this.fases = {};
+      sol = this.sol = new LBM.Solver(m.nx, m.ny); this.tempo = 0; this.ultimoCorte = 0; this.reserva = []; this.fases = {};
       if (m.Tinicial != null) sol.T.fill(m.Tinicial);
       if (m.perturbacao) for (i = 0; i < sol.N; i++) sol.T[i] += m.perturbacao * (2 * Math.random() - 1);
       if (m.Tinicial != null || m.perturbacao) for (i = 0; i < sol.N; i++) for (k = 0; k < 5; k++) sol.h[k * sol.N + i] = TW[k] * sol.T[i];
@@ -113,6 +116,7 @@ var Motor = (function () {
     while (n < m.alvo && (agora() - t0) < m.orcamento) {
       Cena.atualizarFontes(sol, fontes, esc, this.tempo);
       sol.passo(Math.min(1, sol.passos / this.rampa));
+      if (sol.cortesPasso > 0) this.ultimoCorte = sol.passos;
       this.tempo += esc.dt; n++;
       if (sol.instavel) break;
     }
@@ -120,10 +124,20 @@ var Motor = (function () {
     var ms = agora() - t0;
     var rho = this.vetor(), ux = this.vetor(), uy = this.vetor(), T = this.vetor();
     rho.set(sol.rho); ux.set(sol.ux); uy.set(sol.uy); T.set(sol.T);
-    var forcas = new Float64Array(sol.forcas);
+    var forcas = new Float64Array(sol.forcas), cortadas = this.celulasCortadas();
     var r = { tipo: 'passos', id: this.id, n: n, ms: ms, tempo: this.tempo, passos: sol.passos, instavel: sol.instavel,
-      rho: rho, ux: ux, uy: uy, T: T, forcas: forcas };
-    return { resposta: r, transferir: [rho.buffer, ux.buffer, uy.buffer, T.buffer, forcas.buffer] };
+      rho: rho, ux: ux, uy: uy, T: T, forcas: forcas, cortadas: cortadas };
+    return { resposta: r, transferir: [rho.buffer, ux.buffer, uy.buffer, T.buffer, forcas.buffer, cortadas.buffer] };
+  };
+
+  /* Células em que o núcleo limitou a velocidade (|u|^2 > LBM.U2_MAX) nos últimos JANELA_CORTE passos. */
+  Nucleo.prototype.celulasCortadas = function () {
+    var sol = this.sol, lista = [];
+    if (this.ultimoCorte && sol.passos - this.ultimoCorte < JANELA_CORTE) {
+      var lim = sol.passos - JANELA_CORTE, C = sol.corte;
+      for (var i = 0; i < sol.N; i++) if (C[i] > lim) lista.push(i);
+    }
+    return new Int32Array(lista);
   };
 
   /* Ponto de entrada único para mensagens: devolve { resposta, transferir } ou null. */
@@ -135,6 +149,6 @@ var Motor = (function () {
     return null;
   };
 
-  return { Nucleo: Nucleo, Grade: Grade, mensagemConfigurar: mensagemConfigurar, parametros: parametros, reescalarMacros: reescalarMacros };
+  return { JANELA_CORTE: JANELA_CORTE, Nucleo: Nucleo, Grade: Grade, mensagemConfigurar: mensagemConfigurar, parametros: parametros, reescalarMacros: reescalarMacros };
 })();
 if (typeof module !== 'undefined') module.exports = Motor;
