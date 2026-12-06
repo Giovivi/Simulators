@@ -18,6 +18,7 @@ main{display:flex;height:calc(100% - 50px)}
 #barraCores{position:absolute;left:12px;bottom:34px;display:flex;align-items:center;gap:6px;background:#0c1017cc;padding:4px 8px;border-radius:8px;font-size:12px}
 #cbCanvas{width:200px;height:10px;border-radius:3px}
 #cbNome{color:var(--suave);margin-left:6px}
+#coords{position:absolute;right:12px;bottom:8px;color:var(--suave);font-size:12px;background:#0c1017aa;padding:2px 8px;border-radius:6px;font-variant-numeric:tabular-nums}
 #dica{position:absolute;left:12px;bottom:8px;color:var(--suave);font-size:12px;background:#0c1017aa;padding:2px 8px;border-radius:6px}
 .aviso{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#3a1f22;border:1px solid var(--vermelho);color:#ffd6d6;padding:6px 12px;border-radius:8px;max-width:70%;font-size:12.5px}
 .aviso.info{background:#1d2a3a;border-color:var(--destaque);color:#d6ecff}
