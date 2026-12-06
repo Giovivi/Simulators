@@ -7,7 +7,7 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "validar": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8"
+    "validar": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8 && node src/simuladores/simulador-de-ar/validacao/motor.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

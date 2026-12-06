@@ -101,70 +101,75 @@
   function posMouse(ev) { var r = tela.getBoundingClientRect(); return [(ev.clientX - r.left) * dpr, (ev.clientY - r.top) * dpr]; }
 
   // ---------------- simulação ----------------
+  /* O estado completo do LBM fica no motor (js/motor.js), que roda num Web Worker quando possível.
+   * E.sol é a grade do lado da interface: tipo das células (rasterizado aqui) e o último retrato dos
+   * campos macroscópicos (rho, ux, uy, T) que o motor devolveu. Desenho, sondas, médias e partículas
+   * leem só E.sol. */
+  var exec = new Execucao('js/trabalhador.js');
+  E.exec = exec; E.idGrade = 0; E.devolver = null;
+
   function reconstruir(reiniciarFluxo) {
-    var cfg = E.cfg, esc = Cena.escalas(cfg, E.elementos, cfg.fatorU), sol = E.sol, novo = false;
+    var cfg = E.cfg, esc = Cena.escalas(cfg, E.elementos, cfg.fatorU), sol = E.sol, novo = false, reescala = 0, i;
     if (!sol || sol.nx !== esc.nx || sol.ny !== esc.ny || reiniciarFluxo) {
-      sol = E.sol = new LBM.Solver(esc.nx, esc.ny); novo = true; E.tempo = 0;
+      sol = E.sol = new Motor.Grade(esc.nx, esc.ny); sol.id = ++E.idGrade; novo = true; E.tempo = 0; E.devolver = null;
       if (cfg.Tinicial != null) sol.T.fill(cfg.Tinicial - cfg.T0);
-      if (cfg.perturbacao) for (var j = 0; j < sol.N; j++) sol.T[j] += cfg.perturbacao * (2 * Math.random() - 1);
-      if (cfg.Tinicial != null || cfg.perturbacao) for (var i = 0; i < sol.N; i++) for (var k = 0; k < 5; k++) sol.h[k * sol.N + i] = [1 / 3, 1 / 6, 1 / 6, 1 / 6, 1 / 6][k] * sol.T[i];
       E.buf = new Float32Array(sol.N); E.img = fctx.createImageData(esc.nx, esc.ny); fundo.width = esc.nx; fundo.height = esc.ny;
       E.parts = new Visual.Particulas(Math.min(6000, Math.round(sol.N / 12)));
     } else if (E.esc && Math.abs(E.esc.cv / esc.cv - 1) > 1e-9) {
-      reescalar(sol, E.esc.cv / esc.cv);
+      reescala = E.esc.cv / esc.cv; Motor.reescalarMacros(sol, reescala);
     }
-    sol.tau0 = esc.tau; sol.tauT = esc.tauT; sol.les = !!cfg.les; sol.cs = cfg.cs || 0.18; sol.termico = !!cfg.termico; sol.gBeta = cfg.gravidade && cfg.termico ? esc.gBeta : 0;
-    E.esc = esc; E.rampa = Cena.passosRampa(sol);
+    E.esc = esc;
     var av = Cena.rasterizar(sol, E.elementos, esc, cfg);
+    exec.configurar(Motor.mensagemConfigurar(sol, { novo: novo, reescala: reescala, esc: esc, parametros: Motor.parametros(cfg, esc),
+      Tinicial: cfg.Tinicial != null ? cfg.Tinicial - cfg.T0 : null, perturbacao: cfg.perturbacao }));
     E.fontesCel = []; for (i = 0; i < sol.N; i++) if (sol.tipo[i] === LBM.FONTE) E.fontesCel.push(i);
     if (novo) for (i = 0; i < E.parts.n; i++) E.parts.renascer(sol, i, E.fontesCel);
     zerarMedia(); E.linhasCache = null; E.forcasMed = {};
     if (av.fontes && av.semSaida) avisar('Não há abertura: o ar não tem por onde sair e a pressão sobe. Use a ferramenta Abertura.', true); else avisar('');
     if (novo) enquadrar();
   }
-  // mantém o estado físico quando a escala de velocidade muda (nova velocidade máxima)
-  function reescalar(sol, r) {
-    var N = sol.N, W = [4 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 9, 1 / 36, 1 / 36, 1 / 36, 1 / 36], EX = [0, 1, 0, -1, 0, 1, -1, -1, 1], EY = [0, 0, 1, 0, -1, 1, 1, -1, -1];
-    for (var i = 0; i < N; i++) {
-      var u = sol.ux[i] * r, v = sol.uy[i] * r, rho = 1 + (sol.rho[i] - 1) * r * r, uu = u * u + v * v;
-      sol.ux[i] = u; sol.uy[i] = v; sol.rho[i] = rho;
-      for (var k = 0; k < 9; k++) { var eu = EX[k] * u + EY[k] * v; sol.f[k * N + i] = W[k] * ((rho - 1) + rho * (3 * eu + 4.5 * eu * eu - 1.5 * uu)); } // desvio f_k^eq - w_k (ver lbm.js)
-    }
-  }
   function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
 
+  /* Pede ao motor um lote de passos. No modo automático o lote dura até 14 ms de cálculo; com o motor
+   * no Worker, o próximo lote é pedido assim que o anterior chega, e a interface segue livre entretanto. */
   function simular() {
-    var sol = E.sol, esc = E.esc, n = 0, t0 = performance.now();
-    var alvo = E.passosQuadro === 'auto' ? 1e9 : +E.passosQuadro, orc = E.passosQuadro === 'auto' ? 14 : 1e9;
-    sol.zerarForcas();
-    while (n < alvo && (performance.now() - t0) < orc) {
-      Cena.atualizarFontes(sol, E.elementos, esc, E.tempo);
-      sol.passo(Math.min(1, sol.passos / E.rampa));
-      if (sol.cortesPasso > 0) sol.ultimoCorte = sol.passos;
-      E.tempo += esc.dt; n++;
-      if (sol.instavel) break;
+    var fontes = [], ids = [];
+    E.elementos.forEach(function (e, id) { if (e.tipo === 'fonte' && !e.fechada) { fontes.push(e); ids.push(id); } });
+    var auto = E.passosQuadro === 'auto';
+    if (exec.avancar({ tipo: 'avancar', alvo: auto ? 1e9 : +E.passosQuadro, orcamento: auto ? 14 : 1e9, fontes: fontes, ids: ids, devolver: E.devolver }, receberPassos)) E.devolver = null;
+  }
+  function receberPassos(r) {
+    var sol = E.sol;
+    if (r.id !== sol.id) { // lote calculado numa grade que já foi substituída
+      if (E.rodando && exec.emSegundoPlano && E.passosQuadro === 'auto') simular();
+      return;
     }
-    if (sol.instavel) {
+    var n = r.n;
+    E.devolver = [sol.rho, sol.ux, sol.uy, sol.T];
+    sol.rho = r.rho; sol.ux = r.ux; sol.uy = r.uy; sol.T = r.T; sol.passos = r.passos; sol.cortadas = r.cortadas; E.tempo = r.tempo;
+    if (r.instavel) {
       var ligouLES = !E.cfg.les, subiuTau = !ligouLES && E.cfg.tauMin && E.cfg.tauMin < Cena.TAU_MIN;
       E.cfg.les = true; if (subiuTau) E.cfg.tauMin = Cena.TAU_MIN;
       reconstruir(true);
       if (subiuTau) avisar('A simulação ficou instável e foi reiniciada com viscosidade numérica um pouco maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + ').', true);
       else if (ligouLES) { montarPainelFluido(); avisar('A simulação ficou instável e foi reiniciada com o modelo de turbulência (LES) ligado, necessário para esse Reynolds nesta resolução.', true); }
       else { E.rodando = false; atualizarBotaoPlay(); avisar('A simulação ficou instável (velocidade alta demais para a resolução). Reduza a velocidade ou aumente a resolução. O ar foi reiniciado.'); }
-      return 0;
+      return;
     }
+    // com o motor no Worker, o próximo lote começa antes de a interface processar este
+    if (E.rodando && exec.emSegundoPlano && E.passosQuadro === 'auto') simular();
+    if (n < 1) return;
     // forças médias por passo (média móvel exponencial)
     for (var id = 0; id < E.elementos.length; id++) {
-      var fx = sol.forcas[2 * id] / n, fy = sol.forcas[2 * id + 1] / n;
+      var fx = r.forcas[2 * id] / n, fy = r.forcas[2 * id + 1] / n;
       if (fx === 0 && fy === 0) continue;
       var m = E.forcasMed[id] || (E.forcasMed[id] = [fx, fy]);
       m[0] += 0.1 * (fx - m[0]); m[1] += 0.1 * (fy - m[1]);
     }
     if (E.media) { var s = E.somas; for (var i = 0; i < sol.N; i++) { s.ux[i] += sol.ux[i]; s.uy[i] += sol.uy[i]; s.rho[i] += sol.rho[i]; s.T[i] += sol.T[i]; } E.nMedia++; }
-    var dtw = (performance.now() - t0) / 1000; E.passosPorSeg = E.passosPorSeg * 0.9 + 0.1 * (n / Math.max(dtw, 1e-3));
+    E.passosPorSeg = E.passosPorSeg * 0.9 + 0.1 * (n / Math.max(r.ms / 1000, 1e-3));
     if (E.parts && E.particulas) E.parts.avancar(fonteDados(), n, E.fontesCel);
     registrarSondas();
-    return n;
   }
   /* Controle automático do passo de tempo: se a velocidade local (em unidades de rede) passar de 0,17
    * (Mach de rede ~0,3), o passo de tempo físico é reduzido. Isso acontece quando o escoamento acelera
@@ -179,16 +184,9 @@
       avisar('O ar acelerou bastante em algum ponto; o passo de tempo foi reduzido automaticamente para manter a precisão (fator ' + fmt(E.cfg.fatorU, 2) + ').', true);
     }
   }
-  /* Células em que o núcleo limitou a velocidade (|u|^2 > LBM.U2_MAX) nos últimos JANELA_CORTE passos.
-   * Ali a colisão não conserva quantidade de movimento e o resultado deixa de ser físico. */
-  var JANELA_CORTE = 400;
-  function celulasCortadas() {
-    var sol = E.sol, lista = [];
-    if (!sol || !sol.ultimoCorte || sol.passos - sol.ultimoCorte >= JANELA_CORTE) return lista;
-    var lim = sol.passos - JANELA_CORTE, C = sol.corte;
-    for (var i = 0; i < sol.N; i++) if (C[i] > lim) lista.push(i);
-    return lista;
-  }
+  /* Células em que o núcleo limitou a velocidade (|u|^2 > LBM.U2_MAX) nos últimos Motor.JANELA_CORTE passos,
+   * calculadas pelo motor a cada lote. Ali a colisão não conserva quantidade de movimento e o resultado deixa de ser físico. */
+  function celulasCortadas() { return E.sol && E.sol.cortadas ? E.sol.cortadas : []; }
   function mostrarCorte(lista) {
     var a = $('avisoCorte');
     if (!lista.length) { a.hidden = true; return; }
@@ -1054,7 +1052,7 @@
     var les = el('input', { type: 'checkbox' }); les.checked = !!c.les;
     les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
     box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Modelo de turbulência LES (Smagorinsky)' }), les])]));
-    box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; E.sol.cs = v; }, { dec: 2, semNumero: true }));
+    box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; exec.mudarParametros({ cs: v }); }, { dec: 2, semNumero: true }));
   }
 
   // ---------------- domínio e escala ----------------
@@ -1111,7 +1109,7 @@
     var umaxR = 0; for (var i = 0; i < sol.N; i += 3) { var m = sol.ux[i] * sol.ux[i] + sol.uy[i] * sol.uy[i]; if (m > umaxR) umaxR = m; } umaxR = Math.sqrt(umaxR);
     var Ma = umaxR * Math.sqrt(3);
     var linhas = [
-      ['Tempo simulado', fmt(E.tempo, 3) + ' s'], ['Passos por segundo', fmt(E.passosPorSeg, 0)],
+      ['Tempo simulado', fmt(E.tempo, 3) + ' s'], ['Passos por segundo', fmt(E.passosPorSeg, 0)], ['Cálculo', exec.emSegundoPlano ? 'em segundo plano (Web Worker)' : 'na linha da interface'],
       ['Grade', esc.nx + ' × ' + esc.ny + ' células'], ['Δx', fmt(esc.dx * 1000, 2) + ' mm'], ['Δt', fmt(esc.dt * 1000, 4) + ' ms'],
       ['U de referência', fmt(Uref, 2) + ' m/s'], ['L característico', fmt(c.Lc, 3) + ' m'],
       ['Reynolds do fluido', fmt(Re, 0)],
