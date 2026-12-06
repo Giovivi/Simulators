@@ -166,11 +166,41 @@ O resultado é dado por metro de profundidade (N/m). Os coeficientes são $C_D =
 
 O estado completo do LBM (populações $f_k$ e $h_k$, cerca de 28 números por célula em 32 bits) fica num motor de cálculo (`js/motor.js`) que roda num Web Worker, isto é, numa linha de execução separada da interface. A interface só rasteriza a cena na grade, envia ao motor a grade e os parâmetros de rede e pede lotes de passos. A cada lote, o motor devolve um retrato dos campos macroscópicos ($\rho$, $u$, $v$, $T$) e as forças acumuladas por elemento; os vetores do retrato são transferidos sem cópia e reaproveitados no lote seguinte. Desenho, sondas, média no tempo, partículas e o controle automático do passo de tempo usam esse retrato.
 
-- No modo automático, cada lote dura até 14 ms de cálculo, e o próximo é pedido assim que o anterior chega. A interface desenha a 60 quadros por segundo com o retrato mais recente, mesmo quando um lote demora mais que um quadro. Com passos fixos por quadro, um lote é pedido a cada quadro.
+- Na velocidade Máxima, cada lote dura até 14 ms de cálculo, e o próximo é pedido assim que o anterior chega. A interface desenha a 60 quadros por segundo com o retrato mais recente, mesmo quando um lote demora mais que um quadro. Com passos fixos por quadro, um lote é pedido a cada quadro.
 - As operações sobre o estado são as mesmas e na mesma ordem que antes da separação, então o resultado numérico não muda: `validacao/motor.js` roda todos os cenários prontos pelos dois caminhos, incluindo uma reescala de velocidade no meio, e compara os campos bit a bit.
 - Se o Worker não puder ser criado (por exemplo, com a página aberta direto do disco por `file://`), o mesmo motor roda na linha da interface, como antes. O painel Grandezas mostra qual dos dois modos está em uso.
 
 Próximo passo previsto: dividir a grade em faixas horizontais, uma por Worker. A colisão é local e a propagação só lê vizinhos imediatos, então cada faixa precisa, a cada passo, apenas da linha de fronteira das faixas vizinhas, e o ganho tende a ser proporcional ao número de núcleos enquanto a largura de banda de memória não limita (Krüger et al., 2017, cap. 13). Para os Workers lerem a mesma memória sem cópia, isso exige `SharedArrayBuffer`, que só existe em páginas com isolamento de origem (cabeçalhos `Cross-Origin-Opener-Policy: same-origin` e `Cross-Origin-Embedder-Policy: require-corp`, configuráveis no Tauri 2 em `app.security.headers`). Com um único Worker isso não é necessário, então esses cabeçalhos ainda não foram ativados.
+
+### 2.8 Velocidade da simulação e tempo real
+
+O seletor Velocidade, ao lado de Pausar, define quantos segundos simulados devem passar a cada segundo real (a meta). O passo de tempo físico $\Delta t$ é sempre o da seção 3; a meta só muda quantos passos são calculados por segundo, então a física é a mesma em qualquer opção.
+
+- *Tempo real (1×), 2×, 10×, 60×*: a cada pedido, a interface calcula quanto tempo simulado falta para acompanhar o relógio, $t_{falta} = t_{ref} + m\,(t_{real} - t_{real,ref}) - t$, e pede $\lfloor t_{falta}/\Delta t \rfloor$ passos (até 14 ms de cálculo por lote). Se o cálculo fica para trás mais que 0,25 s de relógio, a referência é reposicionada, para que a simulação não dispare tentando recuperar o atraso depois de uma pausa ou de uma troca de cena.
+- *Máxima*: o mais rápido que o computador consegue, como antes.
+- *1, 3 ou 10 passos por quadro*: avanço fixo, útil para acompanhar devagar o início do escoamento.
+
+O cronômetro (canto superior direito) mostra sempre a razão realmente atingida, medida pelo relógio, e ao lado a meta; abaixo de 90 % da meta, a linha fica amarela. O painel Grandezas mostra a *capacidade do cálculo*: passos por segundo de cálculo vezes $\Delta t$, isto é, a razão que a opção Máxima atingiria.
+
+**Por que a simulação costuma ser mais lenta que o tempo real.** O método é explícito e o passo de tempo está preso ao tamanho da célula pelo Mach de rede (escala acústica, Krüger et al., 2017, cap. 7): $\Delta t = \Delta x\,u_{rede}/U_{max}$. Para avançar um segundo simulado são necessários $1/\Delta t$ passos sobre $N_x N_y$ células, e, como $N_y \propto N_x$ e $\Delta t \propto \Delta x \propto 1/N_x$, o custo de um segundo simulado cresce com $N_x^3$. Medições num núcleo de CPU (Node.js, mesma rotina do Worker):
+
+| Cenário | Grade | $\Delta t$ | Capacidade |
+|---|---|---|---|
+| Sala com ar-condicionado | 300 × 168 | 0,44 ms | 0,09× |
+| Sala com ar-condicionado | 160 × 90 | 0,83 ms | 0,65× |
+| Sala com ar-condicionado | 120 × 67 | 1,11 ms | 1,6× |
+| Sala com ar-condicionado | 96 × 54 | 1,39 ms | 3,1× |
+| Carro: VW Golf | 288 × 129 | 0,18 ms | 0,08× |
+| Carro: VW Golf | 144 × 64 | 0,36 ms | 0,9× |
+
+Os números dependem do computador; a tendência $N_x^3$ não.
+
+**Alavancas e o que cada uma custa.**
+
+1. *Resolução.* É a alavanca maior: metade das células na largura dá cerca de 8 vezes mais velocidade. Quando a meta não é alcançada, um aviso propõe $N_x' = N_x\,[C/(1{,}15\,m)]^{1/3}$ (com 15 % de folga para o custo fixo de cada lote, arredondado para baixo a múltiplo de 8, mínimo de 48), em que $C$ é a capacidade medida e $m$ a meta, e diz o que se perde. A troca nunca é automática e reinicia o ar. O custo físico: detalhes menores que cerca de $2\Delta x'$ deixam de ser resolvidos (frestas, saídas de ar estreitas; o aviso conta as saídas que ficariam com menos de 4 células), e, com $\tau$ no mínimo, a viscosidade efetiva $\nu_{ef} = c_s^2(\tau_{min}-\tfrac12)\,\Delta x\,U_{max}/u_{rede}$ cresce proporcionalmente a $\Delta x$, de modo que o $Re_{sim}$ cai na mesma proporção (seção 3).
+2. *Mach de rede.* $\Delta t$ é proporcional a $u_{rede}$ (0,08, Mach de rede 0,14). Subir para cerca de 0,15 (Mach 0,26) quase dobraria a velocidade, mas o erro de compressibilidade, de ordem $Ma^2$, ficaria cerca de 3,5 vezes maior, e o controle automático do passo de tempo (que age a 0,17) passaria a intervir o tempo todo. O ganho é pequeno diante da resolução e mudaria os resultados de validação da seção 4, então não foi adotado.
+3. *Escalas de tempo separadas.* O resfriamento de um cômodo é governado pela renovação do ar, com escala $V/Q$ (área do corte dividida pela vazão por metro das saídas; na sala, cerca de 14 m² / 0,42 m²/s ≈ 33 s), e leva alguns desses tempos, enquanto o escoamento evolui na escala $L/U$ de cerca de 1 s. Técnicas que exploram essa separação, como congelar o campo de velocidade e avançar só a temperatura com passos maiores, só valem quando o escoamento não depende da temperatura. Aqui o jato frio afunda por empuxo (número de Richardson no painel Grandezas da ordem de 0,1 a 1), então temperatura e escoamento estão acoplados e essa aproximação mudaria o resultado; não foi usada. Métodos feitos para simular ar em edifícios mais rápido que o tempo real, como o *Fast Fluid Dynamics* (Zuo e Chen, 2009), usam esquemas semi-lagrangianos implícitos com passos grandes, ao custo de difusão numérica maior; seriam outro núcleo numérico, não uma opção deste.
+4. *Paralelismo.* Dividir a grade entre vários Workers (seção 2.7) acelera em proporção ao número de núcleos sem mudar a física. É o próximo passo previsto.
 
 ## 3. Unidades e escalas
 
@@ -273,7 +303,7 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
 7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
-8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum. Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
+8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum, o que nos cenários de sala e de carro dá cerca de 0,1× o tempo real. Metas maiores pedem grade mais grossa (seção 2.8). Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
 
 ## 6. Cenários de carros
 
@@ -361,4 +391,5 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
 - Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.
+- Zuo, W.; Chen, Q. (2009). Real-time or faster-than-real-time simulation of airflow in buildings. *Indoor Air*, 19(1), 33-44.
 - WMO (2018). *Guide to Instruments and Methods of Observation* (WMO-No. 8), vol. I, cap. 5 (medição do vento), equivalências da escala de Beaufort. Organização Meteorológica Mundial.

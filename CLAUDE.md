@@ -14,7 +14,7 @@ Aplicativo de computador que reúne vários simuladores físicos interativos. Fe
 
 Cada simulador tem:
 - `index.html` e `estilo.css`, com um link "Início" de volta para `../../index.html`.
-- O cronômetro padrão: carregue `../../comum/cronometro.css` e `../../comum/cronometro.js`, crie `new Cronometro(areaDaSimulacao)` (o contêiner precisa de `position: relative`) e chame `atualizar(tempoSimuladoEmSegundos, rodando)` a cada quadro. Ele mostra o tempo físico simulado (mm:ss,cc), a razão tempo simulado / tempo real e "Pausado"; recomeça sozinho quando o tempo volta para trás.
+- O cronômetro padrão: carregue `../../comum/cronometro.css` e `../../comum/cronometro.js`, crie `new Cronometro(areaDaSimulacao)` (o contêiner precisa de `position: relative`) e chame `atualizar(tempoSimuladoEmSegundos, rodando)` a cada quadro. Ele mostra o tempo físico simulado (mm:ss,cc), a razão tempo simulado / tempo real e "Pausado"; recomeça sozinho quando o tempo volta para trás. Com seletor de velocidade, chame `definirMeta(segundosSimuladosPorSegundoReal)` (0 = sem meta); a razão mostrada continua sendo a atingida, nunca a pedida.
 - `js/`: código carregado por tags `<script>` comuns (sem módulos ES, sem bundler).
 - `capa.png`: imagem do cartão na tela inicial (proporção 16:7).
 - `LEIAME.md`: modelo físico, método numérico, unidades, validação, limitações e referências.
