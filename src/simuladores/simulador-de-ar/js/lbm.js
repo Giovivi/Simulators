@@ -4,7 +4,12 @@
  * bounce-back interpolado de Bouzidi et al. (2001) para paredes curvas (no meio do link
  * quando a posição da parede não é conhecida) e troca de momento para forças.
  * Convenção interna: x para a direita, y para BAIXO (linhas da grade).
- * Todas as grandezas aqui estão em unidades de rede (dx = dt = 1, rho0 = 1). */
+ * Todas as grandezas aqui estão em unidades de rede (dx = dt = 1, rho0 = 1).
+ * Armazenamento: os vetores f guardam o desvio em relação ao equilíbrio do ar parado,
+ * f~_k = f_k - w_k (rho0 = 1, u = 0), e não f_k. Como f_k = w_k + O(Ma, drho), guardar f_k em
+ * 32 bits gasta a mantissa com a parte constante w_k; guardando só o desvio, o erro de
+ * arredondamento passa a ser relativo ao próprio desvio (Skordos, 1993; Lehmann et al., 2022).
+ * A densidade é rho = 1 + sum f~_k e o equilíbrio é guardado da mesma forma, f~eq_k = f_k^eq - w_k. */
 var LBM = (function () {
   'use strict';
   var EX = [0, 1, 0, -1, 0, 1, -1, -1, 1];
@@ -53,7 +58,7 @@ var LBM = (function () {
     var N = this.N, f = this.f, h = this.h;
     for (var i = 0; i < N; i++) {
       this.rho[i] = 1; this.ux[i] = 0; this.uy[i] = 0; this.T[i] = 0;
-      for (var k = 0; k < 9; k++) f[k * N + i] = W[k];
+      for (var k = 0; k < 9; k++) f[k * N + i] = 0; // repouso: f_k = w_k, desvio nulo
       for (k = 0; k < 5; k++) h[k * N + i] = 0;
     }
     this.passos = 0; this.instavel = false; this.corte.fill(0); this.cortesPasso = 0;
@@ -82,7 +87,7 @@ var LBM = (function () {
     // células que viraram sólido: zera velocidade; que viraram fluido: equilíbrio em repouso
     for (i = 0; i < N; i++) if (tipo[i] !== FLUIDO) {
       this.ux[i] = 0; this.uy[i] = 0; this.rho[i] = 1;
-      for (k = 0; k < 9; k++) this.f[k * N + i] = W[k];
+      for (k = 0; k < 9; k++) this.f[k * N + i] = 0;
       for (k = 0; k < 5; k++) this.h[k * N + i] = TW[k] * this.T[i];
     }
   };
@@ -91,12 +96,14 @@ var LBM = (function () {
    * o que é várias vezes mais rápido em JavaScript do que laços internos sobre k.
    * Condições de contorno aplicadas no meio do link (half-way), na propagação:
    *   parede (tipo 1):   bounce-back interpolado linear de Bouzidi, Firdaouss e Lallemand (2001),
- *                      com q = fração do link entre o fluido e a parede e x_ff = x_f + e_k:
- *                      q < 1/2:  f_k = 2q f*_opp(x_f) + (1 - 2q) f*_opp(x_ff)
- *                      q >= 1/2: f_k = f*_opp(x_f)/(2q) + (1 - 1/(2q)) f*_k(x_f)
- *                      sem q (qParede = 0): f_k = f*_opp(x_f), bounce-back no meio do link
+   *                      com q = fração do link entre o fluido e a parede e x_ff = x_f + e_k:
+   *                      q < 1/2:  f_k = 2q f*_opp(x_f) + (1 - 2q) f*_opp(x_ff)
+   *                      q >= 1/2: f_k = f*_opp(x_f)/(2q) + (1 - 1/(2q)) f*_k(x_f)
+   *                      sem q (qParede = 0): f_k = f*_opp(x_f), bounce-back no meio do link
    *   fonte (tipo 2):    bounce-back com parede em movimento (Ladd)  f_k = f_opp + 6 w_k rho0 (e_k . u_w)
    *   abertura (tipo 3): anti-bounce-back de pressão  f_k = -f_opp + 2 w_k rho_w [1 + 4,5 (e_k.u)^2 - 1,5 u^2], rho_w = 1
+   *   Como w_k = w_opp, as regras valem iguais para o desvio f~, exceto o anti-bounce-back, que vira
+   *   f~_k = -f~_opp + 2 w_k [4,5 (e_k.u)^2 - 1,5 u^2]. A troca de momento soma de volta w_k (em 64 bits).
    *   borda livre:      reflexão especular (sem atrito), para simular campo aberto
    * Temperatura (D2Q5): parede isolada = bounce-back; parede ou fonte com temperatura = anti-bounce-back
    * (Dirichlet); abertura = equilíbrio local (gradiente nulo aproximado). */
@@ -119,13 +126,13 @@ var LBM = (function () {
         'if(ts===1){qq=QP[' + k + '*N+i];' +
         'if(qq===0)f' + k + '=fo;else if(qq<0.5)f' + k + '=2*qq*fo+(1-2*qq)*f[' + o + '*N+P[' + o + '*N+i]];' +
         'else f' + k + '=(fo+(2*qq-1)*f[' + k + '*N+i])/(2*qq);' +
-        // troca de momento no link: o corpo recebe -e_k (f*_opp + f_k)
-        'd=dono[sv];if(d>=0){forcas[2*d]-=' + EX[k] + '*(fo+f' + k + ');forcas[2*d+1]-=' + EY[k] + '*(fo+f' + k + ');}}' +
+        // troca de momento no link: o corpo recebe -e_k (f*_opp + f_k), com os w de volta (f guarda o desvio)
+        'd=dono[sv];if(d>=0){forcas[2*d]-=' + EX[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');forcas[2*d+1]-=' + EY[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');}}' +
         'else if(ts===2)f' + k + '=fo+' + (6 * W[k]) + '*(' + euf + ')*rampa;' +
-        'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(1+4.5*eb*eb-1.5*uw2);}}}}');
+        'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(4.5*eb*eb-1.5*uw2);}}}}');
     }
-    L.push('var r=f0+f1+f2+f3+f4+f5+f6+f7+f8;var jx=f1-f3+f5-f6-f7+f8;var jy=f2-f4+f5+f6-f7-f8;');
-    L.push('if(!(r>0.3&&r<3)){instavel=true;r=1;}');
+    L.push('var dr=f0+f1+f2+f3+f4+f5+f6+f7+f8,r=1+dr;var jx=f1-f3+f5-f6-f7+f8;var jy=f2-f4+f5+f6-f7-f8;');
+    L.push('if(!(r>0.3&&r<3)){instavel=true;r=1;dr=0;}');
     L.push('var Ti=TT[i];var h0,h1,h2,h3,h4;');
     L.push('if(termico){');
     for (k = 0; k < 5; k++) {
@@ -141,11 +148,12 @@ var LBM = (function () {
     L.push('var Fy=termico?-gb*Ti:0;var u=jx/r,v=(jy+0.5*Fy)/r;');
     // limitador de segurança (Mach de rede ~0,6): a colisão deixa de conservar quantidade de movimento na célula
     L.push('var uu=u*u+v*v;if(uu>' + U2_MAX + '){var sc=Math.sqrt(' + U2_MAX + '/uu);u*=sc;v*=sc;uu=' + U2_MAX + ';nc++;CO[i]=pc;}');
-    L.push('rho[i]=r;UX[i]=u;UY[i]=v;TT[i]=Ti;var q=1-1.5*uu,eu;');
+    L.push('rho[i]=r;UX[i]=u;UY[i]=v;TT[i]=Ti;var eu;');
     for (k = 0; k < 9; k++) {
       var eu2 = (EX[k] ? (EX[k] > 0 ? '+u' : '-u') : '') + (EY[k] ? (EY[k] > 0 ? '+v' : '-v') : '');
-      if (k === 0) L.push('var e0=' + W[0] + '*r*q;');
-      else L.push('eu=' + eu2 + ';var e' + k + '=' + W[k] + '*r*(q+3*eu+4.5*eu*eu);');
+      // desvio do equilíbrio: f~eq_k = w_k [drho + rho (3 e.u + 4,5 (e.u)^2 - 1,5 u^2)]
+      if (k === 0) L.push('var q=-1.5*uu,e0=' + W[0] + '*(dr+r*q);');
+      else L.push('eu=' + eu2 + ';var e' + k + '=' + W[k] + '*(dr+r*(q+3*eu+4.5*eu*eu));');
     }
     L.push('var omP=omP0,omM=omM0,ta=tau0+ESP[i];if(ta!==tau0){omP=1/ta;omM=1/(lam/(ta-0.5)+0.5);}');
     L.push('if(les){var n1=f1-e1,n2=f2-e2,n3=f3-e3,n4=f4-e4,n5=f5-e5,n6=f6-e6,n7=f7-e7,n8=f8-e8;');

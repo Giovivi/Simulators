@@ -74,6 +74,14 @@ $$f_k^{eq} = w_k\,\rho\left[1 + \frac{\mathbf e_k\cdot\mathbf u}{c_s^2} + \frac{
 
 A expansão de Chapman-Enskog mostra que os momentos $\rho = \sum f_k$ e $\rho\mathbf u = \sum f_k\mathbf e_k$ obedecem às equações de Navier-Stokes com pressão $p = c_s^2\rho$ e viscosidade $\nu = c_s^2(\tau - \tfrac12)\Delta t$. O erro de compressibilidade é de ordem $Ma^2$ (Krüger et al., 2017, cap. 4; Chen e Doolen, 1998).
 
+**Armazenamento em 32 bits.** As populações ficam em memória como números de ponto flutuante de 32 bits (cerca de 7 algarismos significativos). Como $f_k = w_k + O(Ma) + O(\rho - 1)$, guardar $f_k$ diretamente gastaria quase toda a mantissa com a parte constante $w_k$, e o que interessa, o desvio causado pelo escoamento, ficaria com erro de arredondamento proporcional a $w_k$. Por isso o simulador guarda só o desvio em relação ao equilíbrio do ar parado ($\rho_0 = 1$, $\mathbf u = 0$):
+
+$$\tilde f_k = f_k - w_k,\qquad \rho = 1 + \sum_k \tilde f_k,\qquad \rho\mathbf u = \sum_k \tilde f_k\,\mathbf e_k ,$$
+
+$$\tilde f_k^{eq} = w_k\left[(\rho - 1) + \rho\left(\frac{\mathbf e_k\cdot\mathbf u}{c_s^2} + \frac{(\mathbf e_k\cdot\mathbf u)^2}{2c_s^4} - \frac{\mathbf u^2}{2c_s^2}\right)\right].$$
+
+A colisão só usa diferenças $f_k - f_k^{eq}$, que não mudam, e as contas de cada passo são feitas em 64 bits; o arredondamento acontece apenas ao guardar o resultado. O erro passa a ser relativo ao próprio desvio, sem custo de memória nem de desempenho (Skordos, 1993; Lehmann et al., 2022). No caso de validação da seção 4, comparado com o mesmo cálculo guardado em 64 bits, o erro relativo do campo de velocidade após 2 s caiu de $2{,}8\times10^{-6}$ para $3{,}6\times10^{-7}$, e o de $\rho - 1$ (pressão relativa) de $8{,}2\times10^{-6}$ para $7{,}5\times10^{-7}$. Com velocidade de rede quatro vezes menor, situação em que o desvio é menor e o arredondamento pesa mais, os erros caíram de $3{,}7\times10^{-5}$ para $2{,}3\times10^{-7}$ (velocidade) e de $4{,}8\times10^{-4}$ para $1{,}2\times10^{-5}$ ($\rho - 1$).
+
 ### 2.2 Colisão TRT
 
 A colisão usa dois tempos de relaxação (TRT), um para a parte par e outro para a parte ímpar das populações (Ginzburg, Verhaeghe e d'Humières, 2008):
@@ -139,6 +147,8 @@ A força sobre cada obstáculo é calculada pela troca de quantidade de moviment
 $$\mathbf F = \sum_{\text{links}} \mathbf e_{\bar k}\left[f^*_{\bar k}(\mathbf x_f) + f_k(\mathbf x_f, t+1)\right] ,$$
 
 em que a soma percorre os links entre fluido e obstáculo, $f^*_{\bar k}$ é a população que sai do fluido em direção à parede e $f_k$ a que volta dela. No bounce-back simples as duas são iguais e o termo vira $2f_{\bar k}\mathbf e_{\bar k}$; com contornos curvos, $f_k$ vem da interpolação (Mei et al., 2002).
+
+Como as populações estão guardadas como desvio, a soma usa $f_{\bar k} = \tilde f_{\bar k} + w_{\bar k}$, em 64 bits.
 
 O resultado é dado por metro de profundidade (N/m). Os coeficientes são $C_D = 2F_x/(\rho U^2 L)$ e $C_L = 2F_y/(\rho U^2 L)$. Para um obstáculo selecionado, $L$ é a sua altura projetada; para o total, é o comprimento característico do painel.
 
@@ -215,10 +225,12 @@ $C_{L,max}$ fica cerca de 3 % abaixo da referência com contornos curvos e tamb�
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
+- Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
 - Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
+- Skordos, P. A. (1993). Initial and boundary conditions for the lattice Boltzmann method. *Physical Review E*, 48(6), 4823-4842.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
 - Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
