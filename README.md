@@ -6,7 +6,7 @@ Aplicativo de computador que reúne simuladores físicos interativos. Cada simul
 
 | Simulador | Descrição | Documentação |
 |---|---|---|
-| Simulador de ar | Escoamento de ar 2D pelo método de Lattice Boltzmann (D2Q9, TRT, LES de Smagorinsky, temperatura e empuxo de Boussinesq). Ventilação de ambientes, plantas, convecção natural e túnel de vento. | [LEIAME](src/simuladores/simulador-de-ar/LEIAME.md) |
+| Simulador de ar | Escoamento de ar 2D pelo método de Lattice Boltzmann (D2Q9, TRT, LES de Smagorinsky, temperatura e empuxo de Boussinesq). Ventilação de ambientes, habitáculos de carros reais (Golf, Corolla, Compass), convecção natural e túnel de vento. | [LEIAME](src/simuladores/simulador-de-ar/LEIAME.md) |
 
 ## Como rodar
 
