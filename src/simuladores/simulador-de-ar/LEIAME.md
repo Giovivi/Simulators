@@ -24,6 +24,7 @@ Com ele dá para:
 | `js/trabalhador.js` | Web Worker que roda o motor fora da linha de execução da interface |
 | `js/execucao.js` | cria o Worker ou, se não for possível, roda o motor na própria página |
 | `js/cenarios.js` | cenários prontos |
+| `js/carros.js` | habitáculos de carros reais em corte (geometria a partir das medidas publicadas) |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
@@ -39,7 +40,7 @@ O ar é tratado como fluido newtoniano incompressível. Valem a continuidade e o
 
 $$\nabla\cdot\mathbf u = 0,\qquad \frac{\partial \mathbf u}{\partial t} + (\mathbf u\cdot\nabla)\mathbf u = -\frac{1}{\rho_0}\nabla p + \nu\nabla^2\mathbf u + \mathbf f .$$
 
-A hipótese de incompressibilidade é adequada para número de Mach $Ma = U/c \lesssim 0{,}3$. No ar a 20 °C ($c \approx 343$ m/s), isso vale até cerca de 100 m/s, o que inclui o vento de furacão do cenário pronto.
+A hipótese de incompressibilidade é adequada para número de Mach $Ma = U/c \lesssim 0{,}3$. No ar a 20 °C ($c \approx 343$ m/s), isso vale até cerca de 100 m/s, o que cobre com folga todos os cenários prontos (o mais rápido é o túnel de vento, a 30 m/s).
 
 A temperatura é transportada por advecção e difusão:
 
@@ -113,11 +114,12 @@ Na colisão TRT, a parte ímpar do termo de força (a que leva quantidade de mov
 
 ### 2.5 Condições de contorno
 
-Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
+Todas atuam no link entre uma célula de fluido e a vizinha de contorno. Nas paredes e obstáculos, a posição da superfície ao longo do link é levada em conta (contornos curvos, abaixo); nas demais, a superfície fica no meio do link:
 
 | Elemento | Condição | Referência |
 |---|---|---|
-| Parede, obstáculo | bounce-back: $f_k = f_{\bar k}$ (não deslizamento) | Ladd (1994); Ziegler (1993) |
+| Parede, obstáculo | bounce-back interpolado (não deslizamento na posição real da superfície) | Bouzidi, Firdaouss e Lallemand (2001) |
+| Parede sem posição conhecida | bounce-back no meio do link: $f_k = f_{\bar k}$ | Ladd (1994); Ziegler (1993) |
 | Saída de ar (fonte) | bounce-back de parede em movimento: $f_k = f_{\bar k} + 6w_k\rho_0\,\mathbf e_k\cdot\mathbf u_w$ | Ladd (1994) |
 | Abertura | anti-bounce-back de pressão: $f_k = -f_{\bar k} + 2w_k\rho_w[1 + \tfrac92(\mathbf e_k\cdot\mathbf u)^2 - \tfrac32\mathbf u^2]$, com $\rho_w = 1$ | Krüger et al. (2017), sec. 5.3 |
 | Borda livre | reflexão especular (desliza sem atrito), para imitar campo aberto | |
@@ -125,6 +127,14 @@ Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
 | Parede isolada | bounce-back de $g$ (fluxo de calor nulo) | |
 
 Uma saída de ar desenhada no meio do ar funciona como um ventilador fino: empurra o ar de um lado para o outro. Uma saída encostada numa parede funciona como insuflamento. Uma faixa de saída de ar ao longo do chão, na direção do vento, faz o papel de chão móvel (estrada), como no cenário de túnel de vento.
+
+**Contornos curvos.** O bounce-back simples coloca a parede sempre no meio do link, de modo que uma superfície curva ou inclinada vira uma escada de degraus de uma célula. O bounce-back interpolado linear de Bouzidi, Firdaouss e Lallemand (2001) usa a fração $q \in (0, 1]$ do link entre o centro da célula de fluido $\mathbf x_f$ e a superfície. Para a população que volta da parede na direção $k$ ($\bar k$ é a direção que aponta para a parede, $f^*$ é o valor após a colisão):
+
+$$f_k(\mathbf x_f, t+1) = \begin{cases} 2q\,f^*_{\bar k}(\mathbf x_f) + (1 - 2q)\,f^*_{\bar k}(\mathbf x_f + \mathbf e_k), & q < \tfrac12,\\[4pt] \dfrac{1}{2q}\,f^*_{\bar k}(\mathbf x_f) + \Big(1 - \dfrac{1}{2q}\Big)\,f^*_{k}(\mathbf x_f), & q \ge \tfrac12 .\end{cases}$$
+
+Com $q = \tfrac12$ as duas fórmulas voltam ao bounce-back simples. Os coeficientes ficam entre 0 e 1, então o esquema não amplifica perturbações. O erro de posição da parede passa de primeira para segunda ordem em $\Delta x$ em superfícies curvas (Bouzidi et al., 2001; Krüger et al., 2017, cap. 11). A interpolação não conserva massa exatamente, o que não pesa em escoamentos abertos como os dos cenários.
+
+O valor de $q$ é calculado ao montar a grade, por bisseção ao longo de cada link, com o mesmo teste de ocupação da rasterização. Por isso vale para todos os sólidos: círculos, retângulos arredondados, polígonos, traços à mão livre e silhuetas importadas (nestas, a superfície é a borda da imagem na resolução em que foi importada). Quando não há como interpolar, o link volta ao meio do link: se o centro da célula de fluido está dentro de um sólido (vão aberto numa parede) ou se $q < \tfrac12$ e a segunda célula de fluido $\mathbf x_f + \mathbf e_k$ não existe (frestas de uma célula). Saídas de ar, aberturas e a temperatura continuam no meio do link. A opção pode ser desligada no painel do fluido para comparar com a escada.
 
 **Controle na interface.** A direção é o ângulo $\theta$ da velocidade imposta, medido no sentido anti-horário a partir do eixo $x$ (0° para a direita, 90° para cima). Ela é independente da orientação do traço: a saída pode soprar inclinada. A seta na tela tem comprimento $\ell = \ell_0 + k\log_2(1 + U)$, com $U$ em m/s, uma escala apenas visual que permite ajustar de brisa a vendaval arrastando a ponta; o valor exato aparece no rótulo e no painel. O painel mostra a inclinação $\varphi$ em relação à perpendicular do traço, a componente perpendicular $U\cos\varphi$ e a vazão volumétrica por metro de profundidade,
 
@@ -144,7 +154,9 @@ que é a definição usual de vazão através de uma superfície (White, 2011, c
 
 A força sobre cada obstáculo é calculada pela troca de quantidade de movimento nos links de contorno (Ladd, 1994; Mei et al., 2002):
 
-$$\mathbf F = \sum_{\text{links}} 2 f_{\bar k}\,\mathbf e_{\bar k} .$$
+$$\mathbf F = \sum_{\text{links}} \mathbf e_{\bar k}\left[f^*_{\bar k}(\mathbf x_f) + f_k(\mathbf x_f, t+1)\right] ,$$
+
+em que a soma percorre os links entre fluido e obstáculo, $f^*_{\bar k}$ é a população que sai do fluido em direção à parede e $f_k$ a que volta dela. No bounce-back simples as duas são iguais e o termo vira $2f_{\bar k}\mathbf e_{\bar k}$; com contornos curvos, $f_k$ vem da interpolação (Mei et al., 2002).
 
 Como as populações estão guardadas como desvio, a soma usa $f_{\bar k} = \tilde f_{\bar k} + w_{\bar k}$, em 64 bits.
 
@@ -200,13 +212,17 @@ O caso 2D-2 de Schäfer e Turek (1996) é um cilindro de diâmetro $D = 0{,}1$ m
 node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8
 ```
 
-| Grandeza | Simulador (440 × 82 células, D = 20 células) | Referência |
-|---|---|---|
-| $C_{D,max}$ | 3,33 | 3,22 a 3,24 |
-| $C_{L,max}$ | 1,04 | 0,99 a 1,01 |
-| Strouhal $St = fD/U$ | 0,297 | 0,295 a 0,305 |
+O terceiro argumento escolhe o contorno: `curvo` (padrão) ou `degraus`. Resultados com 8 s de simulação:
 
-O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam cerca de 3 a 4 % acima, um desvio esperado para o bounce-back em escada, que representa a superfície curva com degraus de uma célula (Mei et al., 2002). Com 660 células na largura, o resultado é praticamente o mesmo ($C_{D,max} = 3{,}35$, $St = 0{,}298$).
+| Grandeza | Curvo, D = 20 células (440 × 82) | Degraus, D = 20 células | Curvo, D = 30 células (660 × 123) | Degraus, D = 30 células | Referência |
+|---|---|---|---|---|---|
+| $C_{D,max}$ | 3,27 | 3,33 | 3,24 | 3,32 | 3,22 a 3,24 |
+| $C_{L,max}$ | 0,97 | 1,04 | 0,97 | 1,03 | 0,99 a 1,01 |
+| Strouhal $St = fD/U$ | 0,298 | 0,297 | 0,300 | 0,298 | 0,295 a 0,305 |
+
+Com degraus, $C_{D,max}$ fica cerca de 3 % acima da referência e não melhora ao refinar a grade, um desvio típico da superfície em escada (Mei et al., 2002). Com contornos curvos, o erro de $C_{D,max}$ cai para 1 % com D = 20 células e entra na faixa de referência com D = 30. O Strouhal fica dentro da faixa nos dois casos.
+
+$C_{L,max}$ fica cerca de 3 % abaixo da referência com contornos curvos e também não muda ao refinar, o que indica outra fonte de erro além da geometria. Uma candidata é a compressibilidade artificial: com a velocidade de rede reduzida à metade (Mach de rede 0,07), $C_{L,max}$ sobe para 0,98 e $C_{D,max}$ cai para 3,25 com D = 20 células. A boa concordância de $C_{L,max}$ com degraus vinha, provavelmente, em parte de erros que se compensavam.
 
 ### 4.2 Temperatura e empuxo: cavidade aquecida
 
@@ -250,17 +266,73 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 
 ## 5. Limitações
 
-1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte central de um carro ignora o ar que passa pelas laterais. Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
+1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte de um carro ignora o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
 2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
-3. **Geometria em escada.** As paredes curvas e diagonais são aproximadas por células. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais.
+3. **Geometria.** A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas detalhes menores que cerca de duas células continuam mal resolvidos. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
 7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
 8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum. Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
 
-## 6. Referências
+## 6. Cenários de carros
 
+Os três cenários de carro mostram o habitáculo em corte longitudinal, no plano vertical que passa pelo eixo do banco do motorista: painel, para-brisa, teto, vidro traseiro, bancos, volante e ocupantes. A geometria é gerada em `js/carros.js` a partir das medidas publicadas de cada modelo.
+
+### 6.1 Medidas usadas
+
+| Medida (SAE J1100) | VW Golf GTI, 7ª geração (2021) | Toyota Corolla sedã, 12ª geração (2024) | Jeep Compass, 2ª geração (2024) |
+|---|---|---|---|
+| Altura total | 1468 mm | 1435 mm | 1646 mm |
+| Distância entre eixos | 2631 mm | 2700 mm | 2637 mm |
+| Espaço para a cabeça, dianteiro (H61) | 975 mm | 973 mm | 996 mm |
+| Espaço para a cabeça, traseiro (H63) | 968 mm | 942 mm | 978 mm |
+| Espaço para as pernas, dianteiro (L34) | 1046 mm | 1067 mm | 1046 mm |
+| Espaço para as pernas, traseiro (L51) | 904 mm | 884 mm | 973 mm |
+
+Os valores são os da versão norte-americana de cada modelo, publicados em polegadas no padrão SAE J1100 e reunidos pelo iSeeCars (ver referências). O Corolla e o Compass vendidos no Brasil usam a mesma plataforma e carroceria.
+
+### 6.2 Como a geometria é montada
+
+Pela norma SAE J1100, o espaço para a cabeça (H61) é a distância do ponto H (articulação do quadril do manequim de referência) até o forro, medida numa linha inclinada 8° para trás da vertical, mais 102 mm. O espaço para as pernas (L34, L51) é a distância do tornozelo ao ponto H, mais 254 mm. Com isso:
+
+1. o forro fica 35 mm abaixo da altura total (chapa do teto mais forro, estimado);
+2. o ponto H do motorista fica abaixo do forro pela distância de H61 menos 102 mm, ao longo da linha de 8°;
+3. o assoalho fica abaixo do ponto H pela altura do assento (estimada: 280 mm no Golf, 260 mm no Corolla, 340 mm no Compass, valores típicos de hatch, sedã e SUV);
+4. o ponto H traseiro sai do H63 da mesma forma, com o forro um pouco mais baixo atrás da cabeça do motorista (queda estimada de 25 a 55 mm);
+5. os tornozelos ficam à distância de L34 e L51 menos 254 mm dos pontos H; o pé do passageiro de trás fica 200 mm atrás do ponto H do motorista, sob o banco da frente (estimado);
+6. o para-brisa sai do forro 420 mm à frente do ponto H do motorista, com inclinação estimada por fotos de perfil (60° da vertical no Golf, 62° no Corolla, 57° no Compass). O painel, o volante e os bancos têm medidas típicas.
+
+Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, canela de 450 mm, cabeça com 190 mm de diâmetro, encosto inclinado 25° (27° atrás).
+
+### 6.3 Condições de cada cenário
+
+| Cenário | Saídas de ar | Temperaturas |
+|---|---|---|
+| Golf, ar-condicionado após o carro ficar no sol | painel 4 m/s e desembaçador 2 m/s, a 10 °C | ar externo 38 °C; ar interno inicial 47 °C, painel 69 °C e bancos 51 °C, valores medidos por Vanos et al. (2018) após 1 h ao sol; pele 34 °C, roupa 32 °C |
+| Corolla, desembaçamento no inverno | desembaçador 4 m/s a 40 °C | ar externo e interno 5 °C; para-brisa 2 °C; pele 34 °C, roupa 25 °C |
+| Compass, ventilação com dois ocupantes | painel 4 m/s a 14 °C | ar externo e interno 32 °C; pele 34 °C, roupa 32 °C |
+
+As velocidades ficam na faixa usual de saídas de ventilação de carros, alguns metros por segundo. Arpino et al. (2022) usam vazões de 43 a 432 m³/h numa cabine de carro grande, com metade da vazão no desembaçador quando ele está ligado. O ar sai da cabine por uma abertura na traseira, como nas válvulas de alívio de pressão dos carros reais: na tampa do porta-malas (hatch e SUV) ou numa grade da tampa traseira, rumo ao porta-malas (sedã). Arpino et al. (2022) também põem a saída atrás do banco traseiro.
+
+No Golf, as maiores diferenças em relação ao ar externo (painel a 69 °C e jato a 10 °C contra 38 °C) dão $\beta\,|T - T_0| \approx 0{,}1$, no limite em que a aproximação de Boussinesq ainda é aceitável (seção 1.1).
+
+O jato do desembaçador sai 6° mais inclinado que o vidro: bate nele e segue colado (efeito Coanda), como num bocal real.
+
+### 6.4 Simplificações do corte 2D
+
+- No corte, o tronco, as pernas e os bancos formam barreiras contínuas, como paredes. No carro real o ar passa pelos lados das pessoas e dos bancos. Para não fechar o caminho do ar, a estrutura sob o assento foi omitida e os pés ficam 65 mm acima do assoalho. Sem isso o ar teria de passar por frestas de poucos milímetros e aceleraria de forma irreal.
+- O volante aparece como a coluna de direção e dois pontos do aro (em cima e embaixo), que é o que o plano de corte atravessa.
+- A saída de ar do painel do lado do motorista está no mesmo plano do motorista. As saídas centrais e as laterais ficam fora do corte.
+- Superfícies com temperatura fixa (painel ao sol, para-brisa frio, pele) não trocam calor por radiação nem aquecem ou esfriam com o tempo (seção 5, item 5).
+- O Reynolds simulado fica na ordem de $10^3$, contra cerca de $3\times10^5$ no ar real ($U = 4$ m/s, $L \approx 1{,}1$ m) (seção 3). Os jatos espalham mais rápido que no carro.
+
+O resultado serve para ver o caminho do ar e a estratificação térmica na cabine (ar frio acumulado nos pés com o desembaçador, ar quente preso no teto e atrás). Não serve para prever temperaturas exatas.
+
+## 7. Referências
+
+- Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
+- Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - de Vahl Davis, G. (1983). Natural convection of air in a square cavity: a bench mark numerical solution. *International Journal for Numerical Methods in Fluids*, 3(3), 249-264.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
@@ -269,17 +341,22 @@ node src/simuladores/simulador-de-ar/validacao/motor.js
 - Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
+- iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
+- iSeeCars. 2024 Jeep Compass dimensions. https://www.iseecars.com/car/2024-jeep-compass-dimensions (acesso em 6 dez. 2026).
+- iSeeCars. 2024 Toyota Corolla dimensions. https://www.iseecars.com/car/2024-toyota-corolla-dimensions (acesso em 6 dez. 2026).
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
+- SAE International (2009). *J1100: Motor Vehicle Dimensions*. Warrendale: SAE.
 - Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
 - Skordos, P. A. (1993). Initial and boundary conditions for the lattice Boltzmann method. *Physical Review E*, 48(6), 4823-4842.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
 - Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
+- Vanos, J. K.; Middel, A.; Poletti, M. N.; Selover, N. J. (2018). Evaluating the impact of solar radiation on pediatric heat balance within enclosed, hot vehicles. *Temperature*, 5(3), 276-292.
 - White, F. M. (2006). *Viscous Fluid Flow*. 3. ed. McGraw-Hill.
 - White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.

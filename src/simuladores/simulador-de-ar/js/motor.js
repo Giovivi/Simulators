@@ -27,6 +27,7 @@ var Motor = (function () {
     this.tipo = new Uint8Array(N); this.dono = new Int16Array(N).fill(-1);
     this.fu = new Float32Array(N); this.fv = new Float32Array(N); this.fT = new Float32Array(N);
     this.Tfixa = new Uint8Array(N); this.esponja = new Float32Array(N);
+    this.qParede = new Float32Array(9 * N); // posição da parede nos links (contornos curvos, ver Cena.calcularQ)
     this.bordas = { cima: false, baixo: false, esquerda: false, direita: false };
     this.rho = new Float32Array(N).fill(1); this.ux = new Float32Array(N); this.uy = new Float32Array(N); this.T = new Float32Array(N);
   }
@@ -38,7 +39,7 @@ var Motor = (function () {
       tipo: 'configurar', id: grade.id, novo: !!o.novo, nx: grade.nx, ny: grade.ny,
       Tinicial: o.Tinicial == null ? null : o.Tinicial, perturbacao: o.perturbacao || 0, reescala: o.reescala || 0,
       parametros: o.parametros, esc: { dx: o.esc.dx, dt: o.esc.dt, cv: o.esc.cv },
-      grade: { tipo: grade.tipo, dono: grade.dono, fu: grade.fu, fv: grade.fv, fT: grade.fT, Tfixa: grade.Tfixa, esponja: grade.esponja, bordas: grade.bordas }
+      grade: { tipo: grade.tipo, dono: grade.dono, fu: grade.fu, fv: grade.fv, fT: grade.fT, Tfixa: grade.Tfixa, esponja: grade.esponja, qParede: grade.qParede, bordas: grade.bordas }
     };
   }
 
@@ -85,6 +86,7 @@ var Motor = (function () {
     sol.tipo.set(g.tipo); sol.dono.set(g.dono); sol.fu.set(g.fu); sol.fv.set(g.fv); sol.fT.set(g.fT); sol.Tfixa.set(g.Tfixa); sol.esponja.set(g.esponja);
     sol.bordas = { cima: !!g.bordas.cima, baixo: !!g.bordas.baixo, esquerda: !!g.bordas.esquerda, direita: !!g.bordas.direita };
     sol.montarVizinhanca();
+    if (g.qParede) sol.qParede.set(g.qParede); // depois de montarVizinhanca, que zera as frações q
   };
 
   Nucleo.prototype.aplicarParametros = function (p) {

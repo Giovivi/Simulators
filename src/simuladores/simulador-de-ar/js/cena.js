@@ -146,7 +146,49 @@ var Cena = (function () {
     var b = cfg.bordas || {};
     sol.bordas = { cima: b.cima === 'livre', baixo: b.baixo === 'livre', esquerda: b.esquerda === 'livre', direita: b.direita === 'livre' };
     sol.montarVizinhanca();
+    if (sol.qParede) { if (cfg.contornoCurvo !== false) calcularQ(sol, elementos, esc); else sol.qParede.fill(0); }
     return aviso;
+  }
+
+  /* Posição da parede em cada link fluido-sólido, para o bounce-back interpolado de Bouzidi et al. (2001).
+   * Para a célula de fluido x_f e a direção de chegada k, o vizinho x_s = x_f - e_k é sólido; procura-se
+   * q em (0, 1] tal que o ponto x_f + q (x_s - x_f) esteja na superfície. A busca é por bisseção com o
+   * mesmo teste de ocupação usado na rasterização, então vale para qualquer elemento (círculo, retângulo,
+   * polígono, traço, imagem importada); no círculo o erro de q fica abaixo de 1e-6.
+   * Quando a interpolação não se aplica (o centro da célula de fluido está dentro de um sólido, como num
+   * vão aberto em parede, ou q < 1/2 sem a segunda célula de fluido x_f + e_k), fica q = 0 e o núcleo usa
+   * o bounce-back no meio do link. */
+  function calcularQ(sol, elementos, esc) {
+    // usa só o tipo das células (não a vizinhança do núcleo), para poder rodar na grade da interface
+    var nx = sol.nx, ny = sol.ny, N = sol.N, dx = esc.dx, Q = sol.qParede, tipo = sol.tipo;
+    var EX = LBM.EX, EY = LBM.EY, cand = [];
+    elementos.forEach(function (e) { if (SOLIDOS[e.tipo]) cand.push({ e: e, b: caixa(e, dx) }); });
+    function solido(x, y) {
+      for (var c = 0; c < cand.length; c++) {
+        var b = cand[c].b;
+        if (x >= b[0] - dx && x <= b[2] + dx && y >= b[1] - dx && y <= b[3] + dx && ocupa(cand[c].e, x, y, dx)) return true;
+      }
+      return false;
+    }
+    Q.fill(0);
+    for (var i = 0; i < N; i++) {
+      if (tipo[i] !== LBM.FLUIDO) continue;
+      var cx = i % nx, cy = i / nx | 0, xf = (cx + 0.5) * dx, yf = (cy + 0.5) * dx, dentro = null;
+      for (var k = 1; k < 9; k++) {
+        var xs = cx - EX[k], ys = cy - EY[k];
+        if (xs < 0 || ys < 0 || xs >= nx || ys >= ny || tipo[ys * nx + xs] !== LBM.SOLIDO) continue;
+        if (dentro === null) dentro = solido(xf, yf);
+        if (dentro) continue;
+        var ax = -EX[k] * dx, ay = -EY[k] * dx;
+        if (!solido(xf + ax, yf + ay)) continue;
+        var lo = 0, hi = 1;
+        for (var it = 0; it < 24; it++) { var m = 0.5 * (lo + hi); if (solido(xf + m * ax, yf + m * ay)) hi = m; else lo = m; }
+        var q = 0.5 * (lo + hi);
+        var xa = cx + EX[k], ya = cy + EY[k]; // segunda célula de fluido x_f + e_k, usada quando q < 1/2
+        if (q < 0.5 && (xa < 0 || ya < 0 || xa >= nx || ya >= ny || tipo[ya * nx + xa] !== LBM.FLUIDO)) continue;
+        Q[k * N + i] = Math.max(q, 1e-6);
+      }
+    }
   }
 
   /* Atualiza velocidades impostas pelas fontes (chamado a cada passo: rajadas, turbulência, difusor). */
@@ -209,7 +251,7 @@ var Cena = (function () {
   // passos da rampa de partida das fontes: alguns tempos de travessia acústica do domínio (c_s = 1/sqrt(3))
   function passosRampa(sol) { return Math.round(4 * Math.sqrt(3) * Math.max(sol.nx, sol.ny)); }
 
-  return { propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
+  return { propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, calcularQ: calcularQ, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
     alturaProjetada: alturaProjetada, SOLIDOS: SOLIDOS, U_REDE: U_REDE, TAU_MIN: TAU_MIN };
 })();
 if (typeof module !== 'undefined') module.exports = Cena;

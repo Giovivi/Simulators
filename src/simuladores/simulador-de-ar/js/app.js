@@ -1053,6 +1053,9 @@
     les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
     box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Modelo de turbulência LES (Smagorinsky)' }), les])]));
     box.appendChild(campoNum('Constante de Smagorinsky C_s', c.cs || 0.18, 0.05, 0.3, 0.01, '', function (v) { c.cs = v; exec.mudarParametros({ cs: v }); }, { dec: 2, semNumero: true }));
+    var curvo = el('input', { type: 'checkbox' }); curvo.checked = c.contornoCurvo !== false;
+    curvo.addEventListener('change', function () { guardarHistorico(true); c.contornoCurvo = curvo.checked; reconstruir(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Contornos curvos (bounce-back interpolado de Bouzidi)' }), curvo])]));
   }
 
   // ---------------- domínio e escala ----------------

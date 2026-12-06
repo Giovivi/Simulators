@@ -1,7 +1,8 @@
 /* Núcleo numérico: Lattice Boltzmann D2Q9 (escoamento) + D2Q5 (temperatura).
  * Colisão TRT (two-relaxation-time), LES de Smagorinsky opcional,
  * forçamento de Guo para empuxo (aproximação de Boussinesq),
- * bounce-back no meio do link para paredes e troca de momento para forças.
+ * bounce-back interpolado de Bouzidi et al. (2001) para paredes curvas (no meio do link
+ * quando a posição da parede não é conhecida) e troca de momento para forças.
  * Convenção interna: x para a direita, y para BAIXO (linhas da grade).
  * Todas as grandezas aqui estão em unidades de rede (dx = dt = 1, rho0 = 1).
  * Armazenamento: os vetores f guardam o desvio em relação ao equilíbrio do ar parado,
@@ -36,6 +37,9 @@ var LBM = (function () {
     this.Tfixa = new Uint8Array(N);
     this.esponja = new Float32Array(N);      // acréscimo de tau junto às aberturas (camada absorvente)          // sólido com temperatura imposta
     this.puxa = new Int32Array(9 * N);
+    // fração q do link entre o centro da célula de fluido e a parede (0 < q <= 1), por direção de chegada;
+    // 0 = posição desconhecida, usa o bounce-back no meio do link (equivale a q = 1/2)
+    this.qParede = new Float32Array(9 * N);
     // parâmetros (unidades de rede)
     this.tau0 = 0.6; this.tauT = 0.6; this.les = true; this.cs = 0.18;
     this.lambdaTRT = 0.25; this.gBeta = 0; // g*beta em unidades de rede (força por kelvin), positivo = empuxo para cima
@@ -79,6 +83,7 @@ var LBM = (function () {
         p[k * N + i] = v;
       }
     }
+    this.qParede.fill(0); // a geometria mudou: as frações q precisam ser recalculadas (Cena.calcularQ)
     // células que viraram sólido: zera velocidade; que viraram fluido: equilíbrio em repouso
     for (i = 0; i < N; i++) if (tipo[i] !== FLUIDO) {
       this.ux[i] = 0; this.uy[i] = 0; this.rho[i] = 1;
@@ -90,7 +95,11 @@ var LBM = (function () {
   /* O laço principal é gerado com as 9 direções desenroladas (variáveis locais),
    * o que é várias vezes mais rápido em JavaScript do que laços internos sobre k.
    * Condições de contorno aplicadas no meio do link (half-way), na propagação:
-   *   parede (tipo 1):   bounce-back            f_k = f_opp
+   *   parede (tipo 1):   bounce-back interpolado linear de Bouzidi, Firdaouss e Lallemand (2001),
+   *                      com q = fração do link entre o fluido e a parede e x_ff = x_f + e_k:
+   *                      q < 1/2:  f_k = 2q f*_opp(x_f) + (1 - 2q) f*_opp(x_ff)
+   *                      q >= 1/2: f_k = f*_opp(x_f)/(2q) + (1 - 1/(2q)) f*_k(x_f)
+   *                      sem q (qParede = 0): f_k = f*_opp(x_f), bounce-back no meio do link
    *   fonte (tipo 2):    bounce-back com parede em movimento (Ladd)  f_k = f_opp + 6 w_k rho0 (e_k . u_w)
    *   abertura (tipo 3): anti-bounce-back de pressão  f_k = -f_opp + 2 w_k rho_w [1 + 4,5 (e_k.u)^2 - 1,5 u^2], rho_w = 1
    *   Como w_k = w_opp, as regras valem iguais para o desvio f~, exceto o anti-bounce-back, que vira
@@ -100,12 +109,12 @@ var LBM = (function () {
    * (Dirichlet); abertura = equilíbrio local (gradiente nulo aproximado). */
   function gerarNucleo() {
     var L = [], k;
-    L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas;');
+    L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,QP=s.qParede,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas;');
     L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false,CO=s.corte,pc=s.passos+1,nc=0;');
     L.push('var omP0=1/tau0,omM0=1/(lam/(tau0-0.5)+0.5);');
     L.push('for(var i=0;i<N;i++){var t=tipo[i];');
     L.push('if(t!==0){if(t===2){UX[i]=FU[i]*rampa;UY[i]=FV[i]*rampa;rho[i]=1;TT[i]=FT[i];}continue;}');
-    L.push('var p,d,fo,sv,ts,uw=UX[i],vw=UY[i],uw2=uw*uw+vw*vw,eb;');
+    L.push('var p,d,fo,sv,ts,qq,uw=UX[i],vw=UY[i],uw2=uw*uw+vw*vw,eb;');
     for (k = 0; k < 9; k++) {
       var o = OPP[k];
       if (k === 0) { L.push('var f0=f[i];'); continue; }
@@ -114,7 +123,11 @@ var LBM = (function () {
       var euf = (EX[k] ? (EX[k] > 0 ? '+FU[sv]' : '-FU[sv]') : '') + (EY[k] ? (EY[k] > 0 ? '+FV[sv]' : '-FV[sv]') : '');
       L.push('p=P[' + k + '*N+i];var f' + k + ';if(p>=0)f' + k + '=f[' + k + '*N+p];else{fo=f[' + o + '*N+i];' +
         'if(p===-1)f' + k + '=fo;else{sv=-p-2;if(sv>=N)f' + k + '=f[(sv-N)*N+i];else{ts=tipo[sv];' +
-        'if(ts===1){f' + k + '=fo;d=dono[sv];if(d>=0){forcas[2*d]-=' + (2 * EX[k]) + '*(fo+' + W[o] + ');forcas[2*d+1]-=' + (2 * EY[k]) + '*(fo+' + W[o] + ');}}' +
+        'if(ts===1){qq=QP[' + k + '*N+i];' +
+        'if(qq===0)f' + k + '=fo;else if(qq<0.5)f' + k + '=2*qq*fo+(1-2*qq)*f[' + o + '*N+P[' + o + '*N+i]];' +
+        'else f' + k + '=(fo+(2*qq-1)*f[' + k + '*N+i])/(2*qq);' +
+        // troca de momento no link: o corpo recebe -e_k (f*_opp + f_k), com os w de volta (f guarda o desvio)
+        'd=dono[sv];if(d>=0){forcas[2*d]-=' + EX[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');forcas[2*d+1]-=' + EY[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');}}' +
         'else if(ts===2)f' + k + '=fo+' + (6 * W[k]) + '*(' + euf + ')*rampa;' +
         'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(4.5*eb*eb-1.5*uw2);}}}}');
     }
@@ -179,6 +192,6 @@ var LBM = (function () {
 
   Solver.prototype.zerarForcas = function () { this.forcas.fill(0); };
 
-  return { Solver: Solver, U2_MAX: U2_MAX, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
+  return { Solver: Solver, EX: EX, EY: EY, OPP: OPP, U2_MAX: U2_MAX, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
 })();
 if (typeof module !== 'undefined') module.exports = LBM;

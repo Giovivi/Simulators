@@ -43,7 +43,7 @@ Requisitos para compilar: Node.js, Rust e as dependências de sistema do Tauri (
 ## Verificação
 
 - No simulador de ar, o cálculo roda num Web Worker (`js/trabalhador.js`, que carrega `lbm.js`, `cena.js` e `motor.js`). A interface não acessa o Solver: lê só o retrato dos campos em `E.sol`. Um dado novo do núcleo que a interface precise mostrar tem de ser incluído na resposta de `Nucleo.prototype.avancar` em `motor.js`.
-- Depois de mudar o núcleo numérico (por exemplo `src/simuladores/simulador-de-ar/js/lbm.js`), rode `npm run validar` e compare com as tabelas do `LEIAME.md`. Resultado atual do escoamento: C_D,max = 3,33, C_L,max = 1,04, St = 0,297. A cavidade aquecida falha sozinha se sair da tolerância.
+- Depois de mudar o núcleo numérico (por exemplo `src/simuladores/simulador-de-ar/js/lbm.js`), rode `npm run validar` e compare com as tabelas do `LEIAME.md`. Resultado atual do escoamento (contorno curvo): C_D,max = 3,27, C_L,max = 0,97, St = 0,298. A cavidade aquecida falha sozinha se sair da tolerância.
 - Depois de mudar a interface, abra o aplicativo (`npm run dev`) e confira a tela inicial, a abertura do simulador e que todos os cenários carregam sem erros. Para teste rápido sem compilar, sirva `src/` com um servidor local e abra no navegador; nesse modo `Plataforma.salvar` baixa o arquivo em vez de abrir a janela do sistema. Aberta por `file://`, a página não consegue criar o Web Worker e calcula na linha da interface; o painel Grandezas mostra o modo em uso.
 
 ## Fluxo de trabalho
