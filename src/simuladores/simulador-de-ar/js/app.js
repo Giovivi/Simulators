@@ -140,6 +140,7 @@
     while (n < alvo && (performance.now() - t0) < orc) {
       Cena.atualizarFontes(sol, E.elementos, esc, E.tempo);
       sol.passo(Math.min(1, sol.passos / E.rampa));
+      if (sol.cortesPasso > 0) sol.ultimoCorte = sol.passos;
       E.tempo += esc.dt; n++;
       if (sol.instavel) break;
     }
@@ -177,6 +178,23 @@
       E.cfg.fatorU = f * 0.75; reconstruir();
       avisar('O ar acelerou bastante em algum ponto; o passo de tempo foi reduzido automaticamente para manter a precisão (fator ' + fmt(E.cfg.fatorU, 2) + ').', true);
     }
+  }
+  /* Células em que o núcleo limitou a velocidade (|u|^2 > LBM.U2_MAX) nos últimos JANELA_CORTE passos.
+   * Ali a colisão não conserva quantidade de movimento e o resultado deixa de ser físico. */
+  var JANELA_CORTE = 400;
+  function celulasCortadas() {
+    var sol = E.sol, lista = [];
+    if (!sol || !sol.ultimoCorte || sol.passos - sol.ultimoCorte >= JANELA_CORTE) return lista;
+    var lim = sol.passos - JANELA_CORTE, C = sol.corte;
+    for (var i = 0; i < sol.N; i++) if (C[i] > lim) lista.push(i);
+    return lista;
+  }
+  function mostrarCorte(lista) {
+    var a = $('avisoCorte');
+    if (!lista.length) { a.hidden = true; return; }
+    a.hidden = false;
+    a.textContent = 'Velocidade limitada pelo cálculo em ' + lista.length + (lista.length > 1 ? ' células' : ' célula') +
+      ' (marcadas em verde). Ali o resultado não é físico, e forças e velocidades próximas ficam comprometidas. Reduza a velocidade ou aumente a resolução.';
   }
   // campo exibido: instantâneo ou média no tempo
   function fonteDados() {
@@ -216,12 +234,23 @@
     return (cruz.length - 1) / (cruz[cruz.length - 1] - cruz[0]);
   }
 
+  /* Escala de cores da temperatura: da menor à maior temperatura imposta (ar inicial, saídas de ar, superfícies).
+   * Sem fontes de calor no interior, a temperatura do ar fica entre esses extremos (princípio do máximo). */
+  function faixaTemperatura() {
+    var c = E.cfg, lo = c.Tinicial != null ? c.Tinicial : c.T0, hi = lo;
+    lo = Math.min(lo, c.T0); hi = Math.max(hi, c.T0);
+    E.elementos.forEach(function (e) { if (e.temp != null && e.temp !== '' && !isNaN(e.temp) && !e.fechada) { lo = Math.min(lo, +e.temp); hi = Math.max(hi, +e.temp); } });
+    return hi - lo >= 0.5 ? [lo, hi] : null;
+  }
+
   // ---------------- desenho ----------------
   function desenhar() {
     var sol = E.sol, F = fonteDados(), esc = E.esc, inf = Visual.INFO[E.campo];
     if (E.campo === 'temperatura' && !E.cfg.termico) E.campo = 'velocidade';
     Visual.campo(E.campo, F, esc, E.cfg, E.buf);
+    var ft = E.campo === 'temperatura' ? faixaTemperatura() : null;
     if (E.escalaFixa) E.faixa = E.faixaFixa.slice();
+    else if (ft) { E.faixa = ft; E.faixaOk = true; }
     else if (E.quadro % 8 === 0 || !E.faixaOk) { var fx = Visual.faixa(E.buf, E.campo); E.faixa = E.faixaOk ? [E.faixa[0] * 0.7 + fx[0] * 0.3, E.faixa[1] * 0.7 + fx[1] * 0.3] : fx; E.faixaOk = true; }
     var paleta = E.campo === 'velocidade' ? (E.cfg.paleta || 'plasma') : inf.paleta, fundoImg = fundoPlanta();
     Visual.pintar(E.img, E.buf, E.faixa[0], E.faixa[1], paleta, sol.tipo, !!fundoImg, E.cfg.tunel ? [250, 250, 250] : null);
@@ -243,6 +272,14 @@
       E.linhasCache.forEach(function (l) { ctx.moveTo(a[0] + l[0] * k, a[1] + l[1] * k); for (var q = 2; q < l.length; q += 2) ctx.lineTo(a[0] + l[q] * k, a[1] + l[q + 1] * k); });
       ctx.stroke();
     }
+    var cortadas = celulasCortadas();
+    if (cortadas.length) { // destaca as células onde o núcleo limitou a velocidade
+      var lado = Math.max(k, 3 * dpr), nxC = sol.nx;
+      ctx.fillStyle = '#4fe39a';
+      for (var c = 0; c < cortadas.length; c++) { var ic = cortadas[c], xc = ic % nxC, yc = (ic - xc) / nxC; ctx.fillRect(a[0] + (xc + 0.5) * k - lado / 2, a[1] + (yc + 0.5) * k - lado / 2, lado, lado); }
+    }
+    mostrarCorte(cortadas);
+    E.nCortadas = cortadas.length;
     if (E.vetores) desenharVetores(F, a, k);
     if (E.particulas && E.parts) {
       rctx.globalCompositeOperation = 'destination-out'; rctx.fillStyle = 'rgba(0,0,0,0.06)'; rctx.fillRect(0, 0, rastro.width, rastro.height);
@@ -951,14 +988,59 @@
     box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Velocidade da simulação' })]), sel]));
   }
 
-  function montarPainelFluido() {
+  /* Ar do ambiente: temperatura inicial do ar (que é também a referência T0 da aproximação de Boussinesq
+   * e a temperatura das saídas de ar e superfícies sem temperatura própria) e propriedades do ar nessa temperatura. */
+  function propriedadesSaoDoAr(c, T) {
+    var ar = Cena.propriedadesAr(T);
+    return Math.abs(c.nu / ar.nu - 1) < 0.03 && Math.abs(c.alfa / ar.alfa - 1) < 0.03;
+  }
+  function usarPropriedadesAr() { var ar = Cena.propriedadesAr(E.cfg.T0); E.cfg.nu = ar.nu; E.cfg.alfa = ar.alfa; }
+  function definirTemperaturaAmbiente(v) {
+    var c = E.cfg, acompanha = propriedadesSaoDoAr(c, c.T0);
+    c.T0 = v; c.Tinicial = v;
+    if (acompanha) usarPropriedadesAr();
+    reconstruir(true); E.sondaHist = {}; E.faixaOk = false;
+  }
+  function montarPainelAmbiente() {
+    var box = $('propAmbiente'), c = E.cfg; box.innerHTML = '';
+    var info = el('div', { class: 'grandezas' }), aviso = el('div', {});
+    function atualizarInfo() {
+      var ar = Cena.propriedadesAr(c.T0);
+      info.innerHTML = [['Densidade ρ', fmt(ar.rho, 3) + ' kg/m³'], ['Viscosidade cinemática ν', fmt(ar.nu * 1e5, 3) + '×10⁻⁵ m²/s'],
+        ['Difusividade térmica α', fmt(ar.alfa * 1e5, 3) + '×10⁻⁵ m²/s'], ['Prandtl', fmt(ar.Pr, 3)]]
+        .map(function (l) { return '<span>' + l[0] + '</span><span>' + l[1] + '</span>'; }).join('');
+      aviso.innerHTML = '';
+      if (!propriedadesSaoDoAr(c, c.T0)) aviso.appendChild(el('div', { class: 'nota alerta' }, [
+        el('span', { texto: 'O fluido em uso tem ν = ' + fmt(c.nu, 7) + ' m²/s e α = ' + fmt(c.alfa, 7) + ' m²/s, diferentes do ar a ' + fmt(c.T0, 1) + ' °C (definidos pelo cenário ou em Fluido e domínio). ' }),
+        el('button', { texto: 'Usar o ar a ' + fmt(c.T0, 1) + ' °C', onclick: function () { guardarHistorico(true); usarPropriedadesAr(); reconstruir(); montarPainelFluido(); } })]));
+    }
+    box.appendChild(campoNum('Temperatura inicial do ar', c.T0, -20, 50, 0.5, '°C', function (v) {
+      definirTemperaturaAmbiente(v); atualizarInfo(); montarPainelFluido(true);
+    }, { dec: 1 }));
+    box.appendChild(el('div', { class: 'nota', texto: c.termico
+      ? 'Todo o ar do domínio começa nessa temperatura, e o escoamento é reiniciado. Saídas de ar e superfícies sem temperatura própria ficam nela. Ex.: sala a 30 °C e saída do ar-condicionado a 17 °C.'
+      : 'Com a temperatura desligada, este valor só define a densidade e a viscosidade do ar.' }));
+    box.appendChild(el('div', { class: 'nota', texto: 'Ar seco a 1 atm: ρ pela lei dos gases ideais, ν e α pela lei de Sutherland.' }));
+    box.appendChild(info); box.appendChild(aviso); atualizarInfo();
+    var term = el('input', { type: 'checkbox' }); term.checked = !!c.termico;
+    term.addEventListener('change', function () { guardarHistorico(true); c.termico = term.checked; reconstruir(); montarPainelFluido(); montarPainelVisual(); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Simular temperatura (transporte de calor)' }), term])]));
+    if (c.termico) {
+      var gr = el('input', { type: 'checkbox' }); gr.checked = !!c.gravidade;
+      gr.addEventListener('change', function () { guardarHistorico(true); c.gravidade = gr.checked; reconstruir(); });
+      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Gravidade e empuxo (corte vertical; desligue em vista de cima)' }), gr])]));
+    }
+  }
+
+  function montarPainelFluido(semAmbiente) {
     montarPainelDominio();
+    if (!semAmbiente) montarPainelAmbiente();
     var box = $('propFluido'), c = E.cfg; box.innerHTML = '';
     function aplicar(f, reiniciar) { return function (v) { f(v); reconstruir(reiniciar); montarPainelVisual(); }; }
     box.appendChild(el('div', { class: 'nota', texto: 'As bordas do domínio são paredes. Para o ar sair, desenhe uma Abertura.' }));
     var nu = campoNum('Viscosidade cinemática ν', c.nu, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.nu = Math.max(1e-7, v); }), { dec: 7 });
     nu._rg.style.display = 'none'; box.appendChild(nu);
-    box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Ar a 20 °C (1,51×10⁻⁵ m²/s)', onclick: function () { guardarHistorico(true); c.nu = 1.51e-5; c.alfa = 2.14e-5; reconstruir(); montarPainelFluido(); } })]));
+    box.appendChild(el('div', { class: 'linha' }, [el('button', { texto: 'Ar na temperatura ambiente (' + fmt(c.T0, 1) + ' °C)', onclick: function () { guardarHistorico(true); usarPropriedadesAr(); reconstruir(); montarPainelFluido(); } })]));
     var re = campoNum('Ou defina o Reynolds (ajusta ν)', E.esc.Umax * c.Lc / c.nu, 1, 1e7, 'any', '', aplicar(function (v) { c.nu = (c.uRefFixa ? c.uRef : E.esc.Umax) * c.Lc / Math.max(1e-9, v); montarPainelFluido(); }), { dec: 0 });
     re._rg.style.display = 'none'; box.appendChild(re);
     box.appendChild(campoNum('Comprimento característico L', c.Lc, 0.001, 100, 'any', 'm', function (v) { c.Lc = Math.max(1e-4, v); }, { dec: 3 }));
@@ -966,15 +1048,8 @@
     ufix.addEventListener('change', function () { c.uRefFixa = ufix.checked; montarPainelFluido(); });
     box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Fixar U de referência (senão, maior saída de ar)' }), ufix])]));
     if (c.uRefFixa) box.appendChild(campoNum('U de referência', c.uRef, 0.01, 100, 'any', 'm/s', function (v) { c.uRef = v; }, { dec: 2 }));
-    var term = el('input', { type: 'checkbox' }); term.checked = !!c.termico;
-    term.addEventListener('change', function () { guardarHistorico(true); c.termico = term.checked; reconstruir(); montarPainelFluido(); montarPainelVisual(); });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Simular temperatura' }), term])]));
     if (c.termico) {
-      box.appendChild(campoNum('Temperatura ambiente T₀', c.T0, -20, 60, 0.5, '°C', aplicar(function (v) { c.T0 = v; c.Tinicial = v; }), { dec: 1 }));
-      var gr = el('input', { type: 'checkbox' }); gr.checked = !!c.gravidade;
-      gr.addEventListener('change', function () { guardarHistorico(true); c.gravidade = gr.checked; reconstruir(); });
-      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Gravidade e empuxo (corte vertical; desligue em vista de cima)' }), gr])]));
-      var al = campoNum('Difusividade térmica α', c.alfa, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.alfa = Math.max(1e-7, v); }), { dec: 7 }); al._rg.style.display = 'none'; box.appendChild(al);
+      var al = campoNum('Difusividade térmica α', c.alfa, 1e-6, 1e-1, 'any', 'm²/s', aplicar(function (v) { c.alfa = Math.max(1e-7, v); montarPainelAmbiente(); }), { dec: 7 }); al._rg.style.display = 'none'; box.appendChild(al);
     }
     var les = el('input', { type: 'checkbox' }); les.checked = !!c.les;
     les.addEventListener('change', function () { guardarHistorico(true); c.les = les.checked; reconstruir(); });
@@ -1045,18 +1120,23 @@
       ['Reynolds do fluido', fmt(Re, 0)],
       [esc.limitado ? 'Reynolds simulado' : 'Reynolds simulado', fmt(ReS, 0), esc.limitado],
       ['τ (relaxação)', fmt(esc.tau, 4)], ['ν efetiva', fmt(esc.nuEf, 7) + ' m²/s', esc.limitado],
-      ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3]
+      ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3],
+      ['Células com velocidade limitada', fmt(E.nCortadas || 0, 0), E.nCortadas > 0]
     ];
     if (c.termico) {
       var Tmax = c.T0, Tmin = c.T0; E.elementos.forEach(function (e) { if (e.temp != null) { Tmax = Math.max(Tmax, e.temp); Tmin = Math.min(Tmin, e.temp); } });
       var dT = Tmax - Tmin, beta = 1 / (c.T0 + 273.15);
       linhas.push(['Prandtl ν/α', fmt(c.nu / c.alfa, 2)]);
+      var bdT = beta * Math.max(Tmax - c.T0, c.T0 - Tmin); // maior variação relativa de densidade em torno de T0
+      if (c.gravidade) linhas.push(['β·máx|T − T₀| (Boussinesq)', fmt(bdT, 3), bdT > 0.1]);
       if (c.gravidade) linhas.push(['Richardson gβΔT·L/U²', fmt(9.81 * beta * dT * c.Lc / (Uref * Uref), 3)]);
     }
     var ct = coefTotais();
     if (ct) { linhas.push(['C_D total (obstáculos)', fmt(ct.cd, 3)]); linhas.push(['C_L total', fmt(ct.cl, 3)]); }
     box.innerHTML = linhas.map(function (l) { return '<span>' + l[0] + '</span><span' + (l[2] ? ' class="alerta"' : '') + '>' + l[1] + '</span>'; }).join('') +
       (esc.limitado ? '<span class="nota alerta" style="grid-column:1/3">A resolução não alcança a viscosidade pedida: a simulação usa ν efetiva maior (τ mínimo ' + (E.cfg.tauMin || Cena.TAU_MIN) + '). Os resultados correspondem ao Reynolds simulado. Para chegar mais perto, aumente a resolução ou reduza o domínio.</span>' : '') +
+      (E.nCortadas > 0 ? '<span class="nota alerta" style="grid-column:1/3">O cálculo limitou a velocidade em algumas células (Mach de rede acima de ' + fmt(Math.sqrt(3 * LBM.U2_MAX), 1) + '). Nelas a colisão não conserva quantidade de movimento e o resultado deixa de ser solução de Navier-Stokes.</span>' : '') +
+      (c.termico && c.gravidade && bdT > 0.1 ? '<span class="nota alerta" style="grid-column:1/3">Há superfícies ou saídas de ar a mais de cerca de 30 K da temperatura ambiente. A aproximação de Boussinesq perde precisão, e o empuxo junto a elas é aproximado.</span>' : '') +
       (Ma > 0.3 ? '<span class="nota alerta" style="grid-column:1/3">Mach de rede alto: efeitos de compressibilidade artificiais. Reduza a velocidade ou aumente a resolução.</span>' : '');
     atualizarForca();
   }
