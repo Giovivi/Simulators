@@ -1,0 +1,7 @@
+/* Dica padrão (comum/dica.js): caixa de explicação que aparece ao parar o mouse sobre um controle. */
+.dica { position: fixed; z-index: 2000; max-width: 300px; padding: 7px 10px; background: #0c1017; color: #e6e9ef; border: 1px solid #3a475e; border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); font: 12.5px/1.4 "Segoe UI", Inter, Arial, sans-serif; pointer-events: none; }
+.dica[hidden] { display: none; }
+.dica p { margin: 0; }
+.dica p + p { margin-top: 5px; }
+/* Rótulos que têm explicação ficam com um sublinhado pontilhado discreto, para indicar que há dica. */
+.com-dica { text-decoration: underline dotted rgba(154, 164, 178, 0.55); text-underline-offset: 3px; cursor: help; }

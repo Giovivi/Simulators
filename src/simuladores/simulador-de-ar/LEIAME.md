@@ -50,7 +50,7 @@ Quando a gravidade está ligada, o empuxo entra pela aproximação de Boussinesq
 
 ### 1.1 Temperatura do ambiente e propriedades do ar
 
-A temperatura do ambiente $T_0$, ajustada no painel "Ar do ambiente", tem três papéis:
+A temperatura do ambiente $T_0$, ajustada na seção "Ambiente" do painel, tem três papéis:
 
 1. é a temperatura inicial de todo o ar do domínio. Ao mudá-la, o escoamento é reiniciado, o que permite definir a sala a 30 °C, por exemplo, e então ligar uma saída de ar a 17 °C;
 2. é a temperatura de referência da aproximação de Boussinesq, em torno da qual o empuxo é calculado;
@@ -66,7 +66,7 @@ As propriedades são avaliadas uma vez, em $T_0$, e valem para todo o domínio. 
 
 No mapa de temperatura, a escala de cores vai da menor à maior temperatura imposta (ar inicial, saídas de ar e superfícies). Como não há fontes de calor no interior do ar, a temperatura fica entre esses extremos (princípio do máximo da equação de advecção-difusão), e as cores mantêm o mesmo significado ao longo da simulação.
 
-Se o cenário ou a pessoa definir outro fluido em "Fluido e domínio" (outra viscosidade ou outro Reynolds), mudar $T_0$ não altera esse fluido, e o painel avisa que as propriedades em uso não são as do ar naquela temperatura.
+Se o cenário ou a pessoa definir outro fluido na seção "Avançado" (outra viscosidade ou outro Reynolds), mudar $T_0$ não altera esse fluido, e o painel avisa que as propriedades em uso não são as do ar naquela temperatura.
 
 ## 2. Método numérico
 
@@ -134,7 +134,7 @@ $$f_k(\mathbf x_f, t+1) = \begin{cases} 2q\,f^*_{\bar k}(\mathbf x_f) + (1 - 2q)
 
 Com $q = \tfrac12$ as duas fórmulas voltam ao bounce-back simples. Os coeficientes ficam entre 0 e 1, então o esquema não amplifica perturbações. O erro de posição da parede passa de primeira para segunda ordem em $\Delta x$ em superfícies curvas (Bouzidi et al., 2001; Krüger et al., 2017, cap. 11). A interpolação não conserva massa exatamente, o que não pesa em escoamentos abertos como os dos cenários.
 
-O valor de $q$ é calculado ao montar a grade, por bisseção ao longo de cada link, com o mesmo teste de ocupação da rasterização. Por isso vale para todos os sólidos: círculos, retângulos arredondados, polígonos, traços à mão livre e silhuetas importadas (nestas, a superfície é a borda da imagem na resolução em que foi importada). Quando não há como interpolar, o link volta ao meio do link: se o centro da célula de fluido está dentro de um sólido (vão aberto numa parede) ou se $q < \tfrac12$ e a segunda célula de fluido $\mathbf x_f + \mathbf e_k$ não existe (frestas de uma célula). Saídas de ar, aberturas e a temperatura continuam no meio do link. A opção pode ser desligada no painel do fluido para comparar com a escada.
+O valor de $q$ é calculado ao montar a grade, por bisseção ao longo de cada link, com o mesmo teste de ocupação da rasterização. Por isso vale para todos os sólidos: círculos, retângulos arredondados, polígonos, traços à mão livre e silhuetas importadas (nestas, a superfície é a borda da imagem na resolução em que foi importada). Quando não há como interpolar, o link volta ao meio do link: se o centro da célula de fluido está dentro de um sólido (vão aberto numa parede) ou se $q < \tfrac12$ e a segunda célula de fluido $\mathbf x_f + \mathbf e_k$ não existe (frestas de uma célula). Saídas de ar, aberturas e a temperatura continuam no meio do link. A opção pode ser desligada na seção "Avançado" do painel para comparar com a escada.
 
 **Controle na interface.** A direção é o ângulo $\theta$ da velocidade imposta, medido no sentido anti-horário a partir do eixo $x$ (0° para a direita, 90° para cima). Ela é independente da orientação do traço: a saída pode soprar inclinada. A seta na tela tem comprimento $\ell = \ell_0 + k\log_2(1 + U)$, com $U$ em m/s, uma escala apenas visual que permite ajustar de brisa a vendaval arrastando a ponta; o valor exato aparece no rótulo e no painel. O painel mostra a inclinação $\varphi$ em relação à perpendicular do traço, a componente perpendicular $U\cos\varphi$ e a vazão volumétrica por metro de profundidade,
 
@@ -214,7 +214,7 @@ O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum
 
 **Limitador de velocidade.** Como salvaguarda de estabilidade, o núcleo limita a velocidade usada na colisão a $|\mathbf u|^2 \le 0{,}12$ em unidades de rede, isto é, $|\mathbf u| \le 0{,}35$, Mach de rede de cerca de 0,6. Acima disso, $\mathbf u$ é reescalado mantendo a direção. Esse corte não faz parte do método: o equilíbrio passa a ter quantidade de movimento $\rho\mathbf u_{lim} \ne \sum_k f_k\mathbf e_k$, então a colisão deixa de conservar quantidade de movimento na célula, ao contrário do que exige o operador de colisão (Krüger et al., 2017, cap. 3). Ali, e na vizinhança para onde as populações se propagam, o resultado deixa de ser solução de Navier-Stokes. Mesmo antes do corte, com Mach de rede acima de 0,3 o erro de compressibilidade, de ordem $Ma^2$, já não é desprezível. O controle automático do passo de tempo normalmente evita o corte; ele ainda pode ocorrer em transientes entre duas verificações ou quando o fator $f$ já chegou ao limite inferior. O simulador registra as células em que o corte agiu nos últimos 400 passos, marca-as em verde sobre o mapa, mostra um aviso na tela e a linha "Células com velocidade limitada" no painel Grandezas.
 
-**Tamanho do domínio.** A largura $L_x$ e a altura $L_y$ são definidas em metros no painel Tamanho do domínio e escala. Como $N_x$ fica fixo, mudar a largura muda $\Delta x$: um domínio maior com a mesma resolução tem células maiores, e detalhes menores que cerca de $2\Delta x$ deixam de ser resolvidos. Há dois modos:
+**Tamanho do domínio.** A largura $L_x$ e a altura $L_y$ são definidas em metros na seção "Domínio" do painel. Como $N_x$ fica fixo, mudar a largura muda $\Delta x$: um domínio maior com a mesma resolução tem células maiores, e detalhes menores que cerca de $2\Delta x$ deixam de ser resolvidos. Há dois modos:
 
 - *Manter os objetos*: os objetos conservam tamanho e posição em relação ao canto inferior esquerdo (chão e parede da esquerda). Elementos encostados na borda direita ou no teto acompanham essa borda, e os que vão de uma borda à oposta são esticados.
 - *Escalar tudo junto*: todas as coordenadas e dimensões, inclusive o comprimento característico $L$, são multiplicadas pelo mesmo fator $k$, mantendo a proporção. Velocidades e propriedades do fluido não mudam, então $Re = UL/\nu$ também é multiplicado por $k$: a cena escalada é geometricamente semelhante à original, mas não dinamicamente semelhante (Fox, McDonald e Pritchard, 2011, cap. 7).

@@ -10,11 +10,13 @@ Aplicativo de computador que reúne vários simuladores físicos interativos. Fe
   - `simuladores/<pasta>/`: um simulador por pasta (por exemplo `simuladores/simulador-de-ar/`).
   - `comum/plataforma.js` e `comum/plataforma.css`: funções compartilhadas para salvar arquivos e pedir valores à pessoa.
   - `comum/cronometro.js` e `comum/cronometro.css`: cronômetro padrão do tempo simulado, no canto superior direito da área da simulação.
+  - `comum/dica.js` e `comum/dica.css`: dica padrão, a caixa de explicação que aparece ao parar o mouse sobre um controle (cerca de 0,5 s) ou ao chegar nele com Tab.
 - `src-tauri/`: projeto Rust do Tauri (`tauri.conf.json`, `src/lib.rs` com os comandos, ícones).
 
 Cada simulador tem:
 - `index.html` e `estilo.css`, com um link "Início" de volta para `../../index.html`.
 - O cronômetro padrão: carregue `../../comum/cronometro.css` e `../../comum/cronometro.js`, crie `new Cronometro(areaDaSimulacao)` (o contêiner precisa de `position: relative`) e chame `atualizar(tempoSimuladoEmSegundos, rodando)` a cada quadro. Ele mostra o tempo físico simulado (mm:ss,cc), a razão tempo simulado / tempo real e "Pausado"; recomeça sozinho quando o tempo volta para trás. Com seletor de velocidade, chame `definirMeta(segundosSimuladosPorSegundoReal)` (0 = sem meta); a razão mostrada continua sendo a atingida, nunca a pedida.
+- A dica padrão: carregue `../../comum/dica.css` e `../../comum/dica.js`. Qualquer elemento com `data-dica="texto"` (ou criado com `Dica.definir(elemento, texto)`) ganha a explicação; o `title` comum também é convertido. No painel de configurações, use rótulos curtos (uma a três palavras) e ponha a explicação na dica, não em parágrafos no painel; rótulos com dica levam a classe `com-dica` (sublinhado pontilhado). Agrupe as opções em seções e deixe recolhidas (`<details>` fechado) as avançadas e as de diagnóstico. O texto das dicas segue as mesmas regras de correção conceitual do `LEIAME.md`.
 - `js/`: código carregado por tags `<script>` comuns (sem módulos ES, sem bundler).
 - `capa.png`: imagem do cartão na tela inicial (proporção 16:7).
 - `LEIAME.md`: modelo físico, método numérico, unidades, validação, limitações e referências.
