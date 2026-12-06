@@ -128,7 +128,7 @@
     for (var i = 0; i < N; i++) {
       var u = sol.ux[i] * r, v = sol.uy[i] * r, rho = 1 + (sol.rho[i] - 1) * r * r, uu = u * u + v * v;
       sol.ux[i] = u; sol.uy[i] = v; sol.rho[i] = rho;
-      for (var k = 0; k < 9; k++) { var eu = EX[k] * u + EY[k] * v; sol.f[k * N + i] = W[k] * rho * (1 + 3 * eu + 4.5 * eu * eu - 1.5 * uu); }
+      for (var k = 0; k < 9; k++) { var eu = EX[k] * u + EY[k] * v; sol.f[k * N + i] = W[k] * ((rho - 1) + rho * (3 * eu + 4.5 * eu * eu - 1.5 * uu)); } // desvio f_k^eq - w_k (ver lbm.js)
     }
   }
   function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
