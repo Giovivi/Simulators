@@ -42,3 +42,11 @@ summary{cursor:pointer;font-weight:600;color:var(--destaque);padding:2px 0}
 .comp{margin:8px 0}.comp img{width:100%;border-radius:8px;border:1px solid var(--borda)}
 .voltar{color:var(--destaque);text-decoration:none;border:1px solid var(--borda);border-radius:8px;padding:5px 10px}.voltar:hover{border-color:var(--destaque)}
 .nota.alerta{color:var(--laranja)}
+.subtitulo{margin:12px 0 2px;font-weight:600;font-size:12px;color:var(--texto);border-top:1px solid var(--borda);padding-top:8px}
+.direcao{gap:14px;margin:6px 0;align-items:center}
+.mostrador{cursor:crosshair;touch-action:none;flex:none}
+.rosa{display:grid;grid-template-columns:repeat(3,30px);gap:4px}
+.rosa button{padding:3px 0;font-size:15px;line-height:1.2}
+.descricao{font-size:12px;color:var(--texto);margin:2px 0 6px}
+details.interno{border:1px solid var(--borda);border-radius:8px;padding:4px 8px;margin:8px 0}
+details.interno summary{color:var(--suave);font-weight:500}
