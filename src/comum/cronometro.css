@@ -5,3 +5,4 @@
 .cronometro-valor { font-size: 20px; font-weight: 600; letter-spacing: 0.5px; font-variant-numeric: tabular-nums; }
 .cronometro-ritmo { color: #9aa4b2; font-size: 11.5px; min-height: 14px; font-variant-numeric: tabular-nums; }
 .cronometro.pausado .cronometro-valor { color: #f0b44c; }
+.cronometro.abaixo .cronometro-ritmo { color: #f0b44c; }

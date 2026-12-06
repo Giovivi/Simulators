@@ -12,7 +12,7 @@
     sel: -1, ferramenta: 'selecionar', rodando: true, tempo: 0, quadro: 0,
     campo: 'velocidade', particulas: true, linhas: false, vetores: false, media: false,
     escalaFixa: false, faixa: [0, 1], faixaFixa: [0, 1],
-    passosQuadro: 'auto', passosPorSeg: 0,
+    velocidade: 'max', ritmo: null, passosPorSeg: 0, metaIgnorada: null,
     vista: { s: 1, ox: 0, oy: 0 }, historico: [], ultimoHist: 0,
     desenho: null, arrasto: null, poligono: null,
     buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
@@ -112,7 +112,7 @@
   function reconstruir(reiniciarFluxo) {
     var cfg = E.cfg, esc = Cena.escalas(cfg, E.elementos, cfg.fatorU), sol = E.sol, novo = false, reescala = 0, i;
     if (!sol || sol.nx !== esc.nx || sol.ny !== esc.ny || reiniciarFluxo) {
-      sol = E.sol = new Motor.Grade(esc.nx, esc.ny); sol.id = ++E.idGrade; novo = true; E.tempo = 0; E.devolver = null;
+      sol = E.sol = new Motor.Grade(esc.nx, esc.ny); sol.id = ++E.idGrade; novo = true; E.tempo = 0; E.devolver = null; E.ritmo = null; E.amostrasVel = 0;
       if (cfg.Tinicial != null) sol.T.fill(cfg.Tinicial - cfg.T0);
       E.buf = new Float32Array(sol.N); E.img = fctx.createImageData(esc.nx, esc.ny); fundo.width = esc.nx; fundo.height = esc.ny;
       E.parts = new Visual.Particulas(Math.min(6000, Math.round(sol.N / 12)));
@@ -131,18 +131,97 @@
   }
   function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
 
-  /* Pede ao motor um lote de passos. No modo automático o lote dura até 14 ms de cálculo; com o motor
-   * no Worker, o próximo lote é pedido assim que o anterior chega, e a interface segue livre entretanto. */
+  /* Velocidade da simulação (E.velocidade):
+   *   'max':   o mais rápido possível. Cada lote dura até 14 ms de cálculo; com o motor no Worker, o
+   *            próximo lote é pedido assim que o anterior chega, e a interface segue livre entretanto.
+   *   número:  meta de segundos simulados por segundo real (1 = tempo real). O lote pede só os passos
+   *            que faltam para o tempo simulado acompanhar o relógio: alvo = (meta·Δt_real - avanço)/Δt.
+   *            Se o cálculo não alcança a meta, ele vai no máximo possível e o atraso não se acumula
+   *            (o relógio de referência é reposicionado), para não disparar depois de uma pausa.
+   *   'pN':    N passos fixos por quadro (para acompanhar o início do escoamento devagar).
+   * Os passos têm sempre o mesmo Δt físico: a meta muda quantos passos são feitos, não a física. */
+  var ATRASO_MAX = 0.25; // atraso máximo tolerado em relação ao relógio, em segundos reais
+  function metaVelocidade() { return typeof E.velocidade === 'number' ? E.velocidade : 0; }
+  function encadear() { return E.velocidade === 'max' || metaVelocidade() > 0; }
   function simular() {
-    var fontes = [], ids = [];
+    var fontes = [], ids = [], v = E.velocidade, alvo = 1e9, orcamento = 14;
+    if (typeof v === 'number') {
+      var t = performance.now();
+      if (!E.ritmo || E.tempo < E.ritmo.sim) E.ritmo = { real: t, sim: E.tempo };
+      var falta = E.ritmo.sim + v * (t - E.ritmo.real) / 1000 - E.tempo;
+      if (falta > v * ATRASO_MAX) { E.ritmo = { real: t - 1000 * ATRASO_MAX, sim: E.tempo }; falta = v * ATRASO_MAX; }
+      alvo = Math.floor(falta / E.esc.dt);
+      if (alvo < 1) return; // adiantado em relação ao relógio: espera
+    } else if (v !== 'max') { alvo = +v.slice(1); orcamento = 1e9; }
     E.elementos.forEach(function (e, id) { if (e.tipo === 'fonte' && !e.fechada) { fontes.push(e); ids.push(id); } });
-    var auto = E.passosQuadro === 'auto';
-    if (exec.avancar({ tipo: 'avancar', alvo: auto ? 1e9 : +E.passosQuadro, orcamento: auto ? 14 : 1e9, fontes: fontes, ids: ids, devolver: E.devolver }, receberPassos)) E.devolver = null;
+    if (exec.avancar({ tipo: 'avancar', alvo: alvo, orcamento: orcamento, fontes: fontes, ids: ids, devolver: E.devolver }, receberPassos)) E.devolver = null;
   }
+  // "Passo": avança um lote só (o que couber em 14 ms de cálculo, ou os N passos fixos escolhidos)
+  function passoUnico() {
+    var v = E.velocidade, guarda = v;
+    if (typeof v === 'number') E.velocidade = 'max';
+    simular(); E.velocidade = guarda; E.ritmo = null;
+  }
+
+  var VELOCIDADES = [['max', 'Máxima'], [1, 'Tempo real (1×)'], [2, '2×'], [10, '10×'], [60, '60×'],
+    ['p1', '1 passo por quadro'], ['p3', '3 passos por quadro'], ['p10', '10 passos por quadro']];
+  function montarSeletorVelocidade() {
+    var sel = $('selVelocidade');
+    VELOCIDADES.forEach(function (o, i) { var op = el('option', { value: i, texto: o[1] }); if (o[0] === E.velocidade) op.selected = true; sel.appendChild(op); });
+    sel.addEventListener('change', function () {
+      E.velocidade = VELOCIDADES[+sel.value][0]; E.ritmo = null; E.metaIgnorada = null; $('avisoMeta').hidden = true;
+      crono.definirMeta(metaVelocidade());
+      if (E.rodando && exec.emSegundoPlano) simular();
+    });
+    crono.definirMeta(metaVelocidade());
+  }
+
+  /* Meta de velocidade não alcançada: o custo de um segundo simulado é proporcional a (células) x
+   * (passos por segundo simulado) = (nx·ny) x (1/Δt). Como Δt = Δx·U_rede/U_max é proporcional a Δx
+   * (escala acústica, Mach de rede fixo) e ny é proporcional a nx, o custo cresce com nx^3. A
+   * resolução que alcança a meta é então nx·(capacidade/meta)^(1/3), com 15 % de folga. A troca nunca é automática:
+   * o aviso mostra o que se perde e a pessoa decide. */
+  var NX_MIN_META = 48;
+  function chaveMeta() { return metaVelocidade() + '|' + E.cfg.nx; }
+  function capacidade() { return E.amostrasVel >= 5 ? E.passosPorSeg * E.esc.dt : 0; } // segundos simulados por segundo de cálculo
+  function sugestaoResolucao() {
+    var meta = metaVelocidade(), cap = capacidade(), nx = E.cfg.nx;
+    if (!(meta > 0) || !(cap > 0) || cap >= 0.9 * meta) return null;
+    var n = Math.floor(nx * Math.pow(cap / (1.15 * meta), 1 / 3) / 8) * 8; // folga de 15 % para o custo fixo de cada lote (retrato, mensagens)
+    var o = { meta: meta, cap: cap, nx: n, viavel: n >= NX_MIN_META };
+    if (!o.viavel) { o.nx = NX_MIN_META; o.capMin = cap * Math.pow(nx / NX_MIN_META, 3); }
+    o.dx = E.cfg.largura / o.nx;
+    // saídas de ar que ficariam com poucas células na nova grade
+    o.estreitas = E.elementos.filter(function (e) { return e.tipo === 'fonte' && !e.fechada && Math.hypot(e.x2 - e.x1, e.y2 - e.y1) < 4 * o.dx; }).length;
+    return o;
+  }
+  function textoComprimento(m) { return m < 0.1 ? fmt(m * 1000, 0) + ' mm' : m < 1 ? fmt(m * 100, 1) + ' cm' : fmt(m, 2) + ' m'; }
+  function verificarMeta() {
+    var a = $('avisoMeta'), s = E.rodando ? sugestaoResolucao() : null;
+    if (!s || crono.razao >= 0.9 * s.meta || E.metaIgnorada === chaveMeta()) { a.hidden = true; return; }
+    var meta = Cronometro.formatarRazao(s.meta).replace(' o tempo real', ''), cap = Cronometro.formatarRazao(s.cap);
+    var t = 'Meta de ' + meta + ' não alcançada: com ' + E.cfg.nx + ' células na largura, o cálculo chega a cerca de ' + cap + '. ';
+    var bt = $('btMetaResolucao');
+    if (s.viavel) {
+      t += 'Com ' + s.nx + ' células (Δx = ' + textoComprimento(s.dx) + ') chegaria perto da meta, mas detalhes menores que cerca de ' + textoComprimento(2 * s.dx) +
+        ' deixam de ser resolvidos e a viscosidade numérica aumenta' + (s.estreitas ? '; ' + s.estreitas + (s.estreitas > 1 ? ' saídas de ar ficariam' : ' saída de ar ficaria') + ' com menos de 4 células' : '') + '. Trocar a resolução reinicia o ar.';
+      bt.textContent = 'Usar ' + s.nx + ' células'; bt.hidden = false; bt.dataset.nx = s.nx;
+    } else {
+      t += 'Nem com ' + NX_MIN_META + ' células a meta seria alcançada (chegaria a cerca de ' + Cronometro.formatarRazao(s.capMin) + '). Escolha uma meta menor.';
+      bt.hidden = true;
+    }
+    $('avisoMetaTexto').textContent = t; a.hidden = false;
+  }
+  function aplicarResolucaoMeta() {
+    var n = +$('btMetaResolucao').dataset.nx; if (!(n > 0)) return;
+    guardarHistorico(true); E.cfg.nx = n; reconstruir(true); montarPainel(); montarPainelDominio();
+    $('avisoMeta').hidden = true;
+  }
+
   function receberPassos(r) {
     var sol = E.sol;
     if (r.id !== sol.id) { // lote calculado numa grade que já foi substituída
-      if (E.rodando && exec.emSegundoPlano && E.passosQuadro === 'auto') simular();
+      if (E.rodando && exec.emSegundoPlano && encadear()) simular();
       return;
     }
     var n = r.n;
@@ -158,7 +237,7 @@
       return;
     }
     // com o motor no Worker, o próximo lote começa antes de a interface processar este
-    if (E.rodando && exec.emSegundoPlano && E.passosQuadro === 'auto') simular();
+    if (E.rodando && exec.emSegundoPlano && encadear()) simular();
     if (n < 1) return;
     // forças médias por passo (média móvel exponencial)
     for (var id = 0; id < E.elementos.length; id++) {
@@ -168,7 +247,8 @@
       m[0] += 0.1 * (fx - m[0]); m[1] += 0.1 * (fy - m[1]);
     }
     if (E.media) { var s = E.somas; for (var i = 0; i < sol.N; i++) { s.ux[i] += sol.ux[i]; s.uy[i] += sol.uy[i]; s.rho[i] += sol.rho[i]; s.T[i] += sol.T[i]; } E.nMedia++; }
-    E.passosPorSeg = E.passosPorSeg * 0.9 + 0.1 * (n / Math.max(r.ms / 1000, 1e-3));
+    var pps = n / Math.max(r.ms / 1000, 1e-3); // passos por segundo de cálculo (não inclui a espera do ritmo)
+    E.passosPorSeg = E.amostrasVel ? E.passosPorSeg * 0.9 + 0.1 * pps : pps; E.amostrasVel = (E.amostrasVel || 0) + 1;
     if (E.parts && E.particulas) E.parts.avancar(fonteDados(), n, E.fontesCel);
     registrarSondas();
   }
@@ -981,10 +1061,6 @@
       a.addEventListener('change', function () { E.faixaFixa[0] = parseFloat(a.value); }); b.addEventListener('change', function () { E.faixaFixa[1] = parseFloat(b.value); });
       box.appendChild(el('div', { class: 'linha' }, [el('span', { texto: 'mín.' }), a, el('span', { texto: 'máx.' }), b]));
     }
-    var sel = el('select', {});
-    [['auto', 'Automático (o mais rápido possível)'], ['1', '1 passo por quadro'], ['3', '3 passos'], ['10', '10 passos'], ['30', '30 passos']].forEach(function (o) { var op = el('option', { value: o[0], texto: o[1] }); if (o[0] === E.passosQuadro) op.selected = true; sel.appendChild(op); });
-    sel.addEventListener('change', function () { E.passosQuadro = sel.value; });
-    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: 'Velocidade da simulação' })]), sel]));
   }
 
   /* Ar do ambiente: temperatura inicial do ar (que é também a referência T0 da aproximação de Boussinesq
@@ -1113,7 +1189,7 @@
     var umaxR = 0; for (var i = 0; i < sol.N; i += 3) { var m = sol.ux[i] * sol.ux[i] + sol.uy[i] * sol.uy[i]; if (m > umaxR) umaxR = m; } umaxR = Math.sqrt(umaxR);
     var Ma = umaxR * Math.sqrt(3);
     var linhas = [
-      ['Tempo simulado', fmt(E.tempo, 3) + ' s'], ['Passos por segundo', fmt(E.passosPorSeg, 0)], ['Cálculo', exec.emSegundoPlano ? 'em segundo plano (Web Worker)' : 'na linha da interface'],
+      ['Tempo simulado', fmt(E.tempo, 3) + ' s'], ['Passos por segundo', fmt(E.passosPorSeg, 0)], ['Capacidade do cálculo', capacidade() > 0 ? Cronometro.formatarRazao(capacidade()) : '–'], ['Cálculo', exec.emSegundoPlano ? 'em segundo plano (Web Worker)' : 'na linha da interface'],
       ['Grade', esc.nx + ' × ' + esc.ny + ' células'], ['Δx', fmt(esc.dx * 1000, 2) + ' mm'], ['Δt', fmt(esc.dt * 1000, 4) + ' ms'],
       ['U de referência', fmt(Uref, 2) + ' m/s'], ['L característico', fmt(c.Lc, 3) + ' m'],
       ['Reynolds do fluido', fmt(Re, 0)],
@@ -1225,7 +1301,7 @@
       nav.appendChild(b);
     });
   }
-  function alternarPlay() { E.rodando = !E.rodando; atualizarBotaoPlay(); if (E.rodando) avisar(''); }
+  function alternarPlay() { E.rodando = !E.rodando; E.ritmo = null; atualizarBotaoPlay(); if (E.rodando) avisar(''); }
   function atualizarBotaoPlay() { $('btPlay').textContent = E.rodando ? 'Pausar' : 'Continuar'; }
   function carregarCenario(nome) {
     var c = Cenarios.lista[nome].criar();
@@ -1242,7 +1318,10 @@
     s.value = 'karman';
     s.addEventListener('change', function () { carregarCenario(s.value); s.blur(); });
     $('btPlay').onclick = alternarPlay;
-    $('btPasso').onclick = function () { E.rodando = false; atualizarBotaoPlay(); simular(); };
+    $('btPasso').onclick = function () { E.rodando = false; atualizarBotaoPlay(); passoUnico(); };
+    montarSeletorVelocidade();
+    $('btMetaManter').onclick = function () { E.metaIgnorada = chaveMeta(); $('avisoMeta').hidden = true; };
+    $('btMetaResolucao').onclick = aplicarResolucaoMeta;
     $('btReiniciar').onclick = function () { reconstruir(true); E.sondaHist = {}; };
     $('btDesfazer').onclick = desfazer;
     $('btSalvar').onclick = function () { baixar('cena_simulador_ar.json', serializar(), 'application/json'); };
@@ -1270,6 +1349,7 @@
       if (E.rodando) simular();
       desenhar();
       crono.atualizar(E.tempo, E.rodando);
+      if (E.quadro % 30 === 0) verificarMeta();
       if (E.quadro % 10 === 0) { atualizarGrandezas(); desenharGrafico(); if (E.rodando) adaptarPasso(); }
       E.quadro++;
     } catch (err) { console.error(err); avisar('Erro: ' + err.message); }

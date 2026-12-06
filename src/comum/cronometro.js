@@ -8,7 +8,11 @@
  *   var crono = new Cronometro(document.getElementById('palco'));
  *   // a cada quadro desenhado:
  *   crono.atualizar(tempoSimuladoEmSegundos, rodando);
- * Quando o tempo informado volta para trás (reinício, troca de cenário), o cronômetro recomeça sozinho. */
+ * Quando o tempo informado volta para trás (reinício, troca de cenário), o cronômetro recomeça sozinho.
+ * Simuladores com seletor de velocidade informam a meta (segundos simulados por segundo real):
+ *   crono.definirMeta(10);   // 0 = sem meta (o mais rápido possível)
+ * A meta aparece ao lado da razão medida, que continua sendo a realmente atingida; abaixo de 90 % da
+ * meta, a linha muda de cor. */
 var Cronometro = (function () {
   'use strict';
   var JANELA_MS = 500; // intervalo de relógio real usado para medir a razão tempo simulado / tempo real
@@ -46,8 +50,13 @@ var Cronometro = (function () {
   }
 
   Cronometro.prototype.zerar = function () {
-    this.tempo = 0; this.razao = 0; this.ref = null; this.textoValor = null; this.textoRitmo = null;
+    this.tempo = 0; this.razao = 0; this.ref = null; this.textoValor = null; this.textoRitmo = null; this.meta = this.meta || 0;
     this.mostrar(0, false);
+  };
+
+  Cronometro.prototype.definirMeta = function (meta) {
+    this.meta = meta > 0 ? meta : 0; this.textoRitmo = null;
+    this.mostrar(this.tempo, !this.caixa.classList.contains('pausado'));
   };
 
   /* tempo: tempo físico simulado em segundos; rodando: se a simulação está andando (não pausada). */
@@ -67,9 +76,12 @@ var Cronometro = (function () {
 
   Cronometro.prototype.mostrar = function (tempo, rodando) {
     var v = formatar(tempo), r = rodando ? formatarRazao(this.razao) : 'Pausado';
+    var abaixo = rodando && this.meta > 0 && this.razao > 0 && this.razao < 0.9 * this.meta;
+    if (rodando && this.meta > 0) r += (r ? ' · ' : '') + 'meta ' + formatarRazao(this.meta).replace(' o tempo real', '');
     if (v !== this.textoValor) { this.valor.textContent = v; this.textoValor = v; } // evita mexer no DOM sem necessidade
     if (r !== this.textoRitmo) { this.ritmo.textContent = r; this.textoRitmo = r; }
     this.caixa.classList.toggle('pausado', !rodando);
+    this.caixa.classList.toggle('abaixo', abaixo);
   };
 
   Cronometro.formatar = formatar;

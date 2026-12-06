@@ -16,6 +16,7 @@
   <div class="grupo">
     <button id="btPlay" title="Pausar ou continuar (barra de espaço)">Pausar</button>
     <button id="btPasso" title="Avança um quadro">Passo</button>
+    <label class="cenario" title="Quantos segundos simulados por segundo real. O cronômetro mostra a razão realmente atingida.">Velocidade <select id="selVelocidade"></select></label>
     <button id="btReiniciar" title="Zera o escoamento e mantém a geometria">Reiniciar ar</button>
     <button id="btDesfazer" title="Desfazer (Ctrl+Z)">Desfazer</button>
   </div>
@@ -36,6 +37,7 @@
     <canvas id="tela"></canvas>
     <div id="aviso" class="aviso" hidden></div>
     <div id="avisoCorte" class="aviso corte" hidden></div>
+    <div id="avisoMeta" class="aviso meta" hidden><span id="avisoMetaTexto"></span> <button id="btMetaResolucao" hidden></button> <button id="btMetaManter">Manter assim</button></div>
     <div id="barraCores"><span id="cbMin"></span><canvas id="cbCanvas" width="256" height="10"></canvas><span id="cbMax"></span><span id="cbNome"></span></div>
     <div id="dica"></div>
     <div id="coords"></div>
@@ -62,6 +64,7 @@
     <p><b>Veículo</b>: em Importar veículo, escolha uma silhueta escura sobre fundo claro e informe o comprimento. O túnel de vento calcula C<sub>D</sub> e C<sub>L</sub> (corte 2D). Use Guardar para comparar e Ver comparação para pôr resultados lado a lado.</p>
     <p><b>Tamanho e escala</b>: em Tamanho do domínio e escala, informe a largura e a altura em metros. Escolha se os objetos mantêm o tamanho (ficam presos ao chão e à parede da esquerda) ou se a cena inteira é escalada junto. As réguas em cima e à esquerda mostram as distâncias em metros; a altura z é medida a partir da borda de baixo. A posição do cursor aparece no canto inferior direito.</p>
     <p><b>Cronômetro</b>: no canto superior direito da simulação aparece o tempo físico simulado (minutos:segundos,centésimos). Abaixo dele, quantos segundos simulados passam a cada segundo real; o cálculo costuma ser mais lento que o tempo real. Ele volta a zero ao reiniciar o ar ou trocar de cenário.</p>
+    <p><b>Velocidade</b>: no seletor ao lado de Pausar, escolha Tempo real (1×), 2×, 10× ou 60× para que cada segundo real corresponda a esse número de segundos simulados, ou Máxima para calcular o mais rápido possível. O passo de tempo físico não muda: a meta só define quantos passos são feitos por segundo. Se o computador não alcança a meta, o cronômetro mostra a razão realmente atingida em amarelo e um aviso propõe uma grade mais grossa que alcançaria a meta, dizendo o que se perde; a troca só acontece se você aceitar, e reinicia o ar.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
     <button id="btFecharAjuda">Fechar</button>
