@@ -106,6 +106,7 @@
    * campos macroscópicos (rho, ux, uy, T) que o motor devolveu. Desenho, sondas, médias e partículas
    * leem só E.sol. */
   var exec = new Execucao('js/trabalhador.js');
+  var crono = new Cronometro($('palco')); // tempo físico simulado (E.tempo), no canto superior direito
   E.exec = exec; E.idGrade = 0; E.devolver = null;
 
   function reconstruir(reiniciarFluxo) {
@@ -1268,6 +1269,7 @@
     try {
       if (E.rodando) simular();
       desenhar();
+      crono.atualizar(E.tempo, E.rodando);
       if (E.quadro % 10 === 0) { atualizarGrandezas(); desenharGrafico(); if (E.rodando) adaptarPasso(); }
       E.quadro++;
     } catch (err) { console.error(err); avisar('Erro: ' + err.message); }
