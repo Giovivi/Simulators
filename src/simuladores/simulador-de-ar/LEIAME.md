@@ -89,6 +89,12 @@ Todas ficam no meio do link entre uma célula de fluido e a vizinha de contorno:
 
 Uma saída de ar desenhada no meio do ar funciona como um ventilador fino: empurra o ar de um lado para o outro. Uma saída encostada numa parede funciona como insuflamento. Uma faixa de saída de ar ao longo do chão, na direção do vento, faz o papel de chão móvel (estrada), como no cenário de túnel de vento.
 
+**Controle na interface.** A direção é o ângulo $\theta$ da velocidade imposta, medido no sentido anti-horário a partir do eixo $x$ (0° para a direita, 90° para cima). Ela é independente da orientação do traço: a saída pode soprar inclinada. A seta na tela tem comprimento $\ell = \ell_0 + k\log_2(1 + U)$, com $U$ em m/s, uma escala apenas visual que permite ajustar de brisa a vendaval arrastando a ponta; o valor exato aparece no rótulo e no painel. O painel mostra a inclinação $\varphi$ em relação à perpendicular do traço, a componente perpendicular $U\cos\varphi$ e a vazão volumétrica por metro de profundidade,
+
+$$q = \int_0^L \mathbf u\cdot\mathbf n\,ds ,$$
+
+que é a definição usual de vazão através de uma superfície (White, 2011, cap. 3), aqui por unidade de profundidade porque o domínio é 2D. O cálculo usa o perfil e o leque do difusor e ignora rajadas e turbulência. Para perfil uniforme e jato reto, $q = U L\cos\varphi$; para perfil parabólico, a média é $\tfrac23$ do valor máximo; no difusor com abertura $\pm\alpha$, a média de $\cos$ ao longo do leque dá o fator $\sin\alpha/\alpha$ (com $\alpha$ em radianos). Como referência de velocidades, a escala de Beaufort (WMO, 2018) classifica brisa leve de 1,6 a 3,3 m/s, brisa moderada de 5,5 a 7,9 m/s e ventania de 17,2 a 20,7 m/s.
+
 **Jato e difuso.** No formato difuso, a direção da velocidade varia ao longo da saída, de $-\theta$ a $+\theta$ em torno da direção principal, abrindo o ar em leque. É assim que funcionam as aletas de um difusor.
 
 **Perfis.** O perfil pode ser uniforme, parabólico (duto em regime laminar) ou atmosférico, pela lei de potência $u(z) = U(z/z_{ref})^{0{,}15}$, típica de terreno aberto (Simiu e Scanlan, 1996).
@@ -166,5 +172,7 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
+- White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
 - Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.
+- WMO (2018). *Guide to Instruments and Methods of Observation* (WMO-No. 8), vol. I, cap. 5 (medição do vento), equivalências da escala de Beaufort. Organização Meteorológica Mundial.
