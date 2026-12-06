@@ -39,6 +39,7 @@
   </section>
   <aside id="painel">
     <details open id="secElemento"><summary>Elemento selecionado</summary><div id="propElemento"></div></details>
+    <details open id="secAmbiente"><summary>Ar do ambiente</summary><div id="propAmbiente"></div></details>
     <details open><summary>Visualização</summary><div id="propVisual"></div></details>
     <details open><summary>Grandezas</summary><div id="grandezas" class="grandezas"></div></details>
     <details open id="secSonda"><summary>Sonda</summary><div id="propSonda"></div><canvas id="grafico" width="300" height="130"></canvas></details>
@@ -52,6 +53,7 @@
     <p><b>Saída de ar</b>: arraste um traço onde o ar sai (parede, painel, teto, janela). A seta verde mostra a direção; com a ferramenta Selecionar, arraste a ponta da seta para mudar a direção. No painel você ajusta velocidade, temperatura, jato ou difuso, perfil, rajadas e turbulência.</p>
     <p><b>Abertura</b>: traço por onde o ar pode sair do ambiente (pressão ambiente). As bordas do domínio são paredes: sem abertura, o ar não tem por onde sair.</p>
     <p><b>Obstáculos</b>: parede (com encaixe nas pontas), vão de porta ou janela (abre passagem numa parede), círculo, retângulo (gira e arredonda), polígono (clique nos vértices e feche com duplo clique ou Enter) e desenho livre. Qualquer obstáculo pode ter temperatura fixa (aquecido ou resfriado).</p>
+    <p><b>Ar do ambiente</b>: defina a temperatura em que o ar da sala começa, antes de ligar as saídas de ar. Uma saída de ar ou um obstáculo com temperatura própria (por exemplo, o ar-condicionado a 17 °C) aquece ou resfria o ar a partir daí. A densidade e a viscosidade do ar acompanham essa temperatura.</p>
     <p><b>Planta</b>: em Importar planta, escolha uma imagem; ela fica de fundo e os traços escuros e grossos viram paredes. Informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
     <p><b>Veículo</b>: em Importar veículo, escolha uma silhueta escura sobre fundo claro e informe o comprimento. O túnel de vento calcula C<sub>D</sub> e C<sub>L</sub> (corte 2D). Use Guardar para comparar e Ver comparação para pôr resultados lado a lado.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>

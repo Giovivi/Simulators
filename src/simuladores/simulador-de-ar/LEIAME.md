@@ -40,7 +40,25 @@ $$\frac{\partial T}{\partial t} + \mathbf u\cdot\nabla T = \alpha\nabla^2 T .$$
 
 Quando a gravidade está ligada, o empuxo entra pela aproximação de Boussinesq, $\mathbf f = -\beta (T - T_0)\,\mathbf g$, com $\beta = 1/T_0$ (gás ideal, $T_0$ em kelvin). Essa aproximação vale para $\beta\,\Delta T \ll 1$, o que dá diferenças de algumas dezenas de kelvin em torno da temperatura ambiente. Na vista de cima (plantas) a gravidade fica perpendicular ao plano e deve ser desligada.
 
-Propriedades padrão do ar a 20 °C: $\nu = 1{,}51\times10^{-5}$ m²/s, $\alpha = 2{,}14\times10^{-5}$ m²/s ($Pr \approx 0{,}71$) e $\rho = p/(R T_0)$ com $R = 287{,}05$ J/(kg·K).
+### 1.1 Temperatura do ambiente e propriedades do ar
+
+A temperatura do ambiente $T_0$, ajustada no painel "Ar do ambiente", tem três papéis:
+
+1. é a temperatura inicial de todo o ar do domínio. Ao mudá-la, o escoamento é reiniciado, o que permite definir a sala a 30 °C, por exemplo, e então ligar uma saída de ar a 17 °C;
+2. é a temperatura de referência da aproximação de Boussinesq, em torno da qual o empuxo é calculado;
+3. é a temperatura das saídas de ar e das superfícies que não têm temperatura própria.
+
+As propriedades do ar seco a 1 atm ($p = 101\,325$ Pa) são calculadas em $T_0$. A densidade vem da equação dos gases ideais, $\rho = p/(R T)$, com $R = 287{,}05$ J/(kg·K). A viscosidade dinâmica e a condutividade térmica seguem a lei de Sutherland (1893), com as constantes de White (2006, Tabela 1-2):
+
+$$\mu = \mu_0\left(\frac{T}{T_r}\right)^{3/2}\frac{T_r + S_\mu}{T + S_\mu},\qquad k = k_0\left(\frac{T}{T_r}\right)^{3/2}\frac{T_r + S_k}{T + S_k},$$
+
+com $T_r = 273$ K, $\mu_0 = 1{,}716\times10^{-5}$ Pa·s, $S_\mu = 111$ K, $k_0 = 0{,}0241$ W/(m·K) e $S_k = 194$ K. Daí $\nu = \mu/\rho$ e $\alpha = k/(\rho c_p)$, com $c_p = 1006$ J/(kg·K), praticamente constante nessa faixa de temperatura. A 20 °C, isso dá $\rho = 1{,}204$ kg/m³, $\nu = 1{,}51\times10^{-5}$ m²/s, $\alpha = 2{,}12\times10^{-5}$ m²/s e $Pr = 0{,}71$. Entre -20 e 50 °C, os valores ficam a menos de 2 % dos tabelados por Incropera et al. (2007, Tabela A.4).
+
+As propriedades são avaliadas uma vez, em $T_0$, e valem para todo o domínio. A variação de $\nu$ e $\alpha$ com a temperatura local, dentro de um jato frio, por exemplo, é desprezada, o que é coerente com a aproximação de Boussinesq (Gray e Giorgini, 1976). O painel de grandezas mostra $\beta\,\max|T - T_0|$, a maior variação relativa de densidade, e a destaca acima de 0,1 (cerca de 30 K de diferença em relação ao ambiente). Para o ar, Gray e Giorgini (1976) estimam que o erro da aproximação chega a cerca de 10 % com diferenças dessa ordem.
+
+No mapa de temperatura, a escala de cores vai da menor à maior temperatura imposta (ar inicial, saídas de ar e superfícies). Como não há fontes de calor no interior do ar, a temperatura fica entre esses extremos (princípio do máximo da equação de advecção-difusão), e as cores mantêm o mesmo significado ao longo da simulação.
+
+Se o cenário ou a pessoa definir outro fluido em "Fluido e domínio" (outra viscosidade ou outro Reynolds), mudar $T_0$ não altera esse fluido, e o painel avisa que as propriedades em uso não são as do ar naquela temperatura.
 
 ## 2. Método numérico
 
@@ -157,7 +175,9 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
+- Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
+- Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
@@ -166,5 +186,7 @@ O Strouhal fica dentro da faixa de referência. Os coeficientes de força ficam 
 - Simiu, E.; Scanlan, R. H. (1996). *Wind Effects on Structures*. 3. ed. Wiley.
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
+- Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
+- White, F. M. (2006). *Viscous Fluid Flow*. 3. ed. McGraw-Hill.
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
 - Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.
