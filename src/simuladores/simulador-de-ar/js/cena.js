@@ -146,7 +146,7 @@ var Cena = (function () {
     var b = cfg.bordas || {};
     sol.bordas = { cima: b.cima === 'livre', baixo: b.baixo === 'livre', esquerda: b.esquerda === 'livre', direita: b.direita === 'livre' };
     sol.montarVizinhanca();
-    if (cfg.contornoCurvo !== false) calcularQ(sol, elementos, esc);
+    if (sol.qParede) { if (cfg.contornoCurvo !== false) calcularQ(sol, elementos, esc); else sol.qParede.fill(0); }
     return aviso;
   }
 
@@ -159,8 +159,9 @@ var Cena = (function () {
    * vão aberto em parede, ou q < 1/2 sem a segunda célula de fluido x_f + e_k), fica q = 0 e o núcleo usa
    * o bounce-back no meio do link. */
   function calcularQ(sol, elementos, esc) {
-    var nx = sol.nx, N = sol.N, dx = esc.dx, P = sol.puxa, Q = sol.qParede, tipo = sol.tipo;
-    var EX = LBM.EX, EY = LBM.EY, OPP = LBM.OPP, cand = [];
+    // usa só o tipo das células (não a vizinhança do núcleo), para poder rodar na grade da interface
+    var nx = sol.nx, ny = sol.ny, N = sol.N, dx = esc.dx, Q = sol.qParede, tipo = sol.tipo;
+    var EX = LBM.EX, EY = LBM.EY, cand = [];
     elementos.forEach(function (e) { if (SOLIDOS[e.tipo]) cand.push({ e: e, b: caixa(e, dx) }); });
     function solido(x, y) {
       for (var c = 0; c < cand.length; c++) {
@@ -172,10 +173,10 @@ var Cena = (function () {
     Q.fill(0);
     for (var i = 0; i < N; i++) {
       if (tipo[i] !== LBM.FLUIDO) continue;
-      var xf = (i % nx + 0.5) * dx, yf = ((i / nx | 0) + 0.5) * dx, dentro = null;
+      var cx = i % nx, cy = i / nx | 0, xf = (cx + 0.5) * dx, yf = (cy + 0.5) * dx, dentro = null;
       for (var k = 1; k < 9; k++) {
-        var p = P[k * N + i], sv = -p - 2;
-        if (p > -2 || sv >= N || tipo[sv] !== LBM.SOLIDO) continue;
+        var xs = cx - EX[k], ys = cy - EY[k];
+        if (xs < 0 || ys < 0 || xs >= nx || ys >= ny || tipo[ys * nx + xs] !== LBM.SOLIDO) continue;
         if (dentro === null) dentro = solido(xf, yf);
         if (dentro) continue;
         var ax = -EX[k] * dx, ay = -EY[k] * dx;
@@ -183,7 +184,8 @@ var Cena = (function () {
         var lo = 0, hi = 1;
         for (var it = 0; it < 24; it++) { var m = 0.5 * (lo + hi); if (solido(xf + m * ax, yf + m * ay)) hi = m; else lo = m; }
         var q = 0.5 * (lo + hi);
-        if (q < 0.5 && P[OPP[k] * N + i] < 0) continue;
+        var xa = cx + EX[k], ya = cy + EY[k]; // segunda célula de fluido x_f + e_k, usada quando q < 1/2
+        if (q < 0.5 && (xa < 0 || ya < 0 || xa >= nx || ya >= ny || tipo[ya * nx + xa] !== LBM.FLUIDO)) continue;
         Q[k * N + i] = Math.max(q, 1e-6);
       }
     }

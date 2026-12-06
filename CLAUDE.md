@@ -23,7 +23,7 @@ Cada simulador tem:
 - Sem dependências externas nem acesso à internet dentro dos simuladores.
 - Não use `window.prompt`, `alert`, `confirm` nem links de download direto: a janela do Tauri não os oferece de forma confiável. Use `Plataforma.salvar(nome, conteudo, tipo)` e `Plataforma.pedirNumero(texto, padrao)`.
 - A política de segurança de conteúdo (CSP) em `src-tauri/tauri.conf.json` só permite scripts de arquivos locais: nada de `<script>` embutido nem `onclick="..."` no HTML.
-- Os arquivos do núcleo que a validação importa (no simulador de ar: `lbm.js`, `cena.js`, `cenarios.js`) precisam funcionar tanto na página (variável global) quanto no Node.js (`if (typeof module !== 'undefined') module.exports = ...`). Não use APIs do navegador neles.
+- Os arquivos do núcleo que a validação importa (no simulador de ar: `lbm.js`, `cena.js`, `cenarios.js`, `motor.js`) precisam funcionar tanto na página (variável global) quanto no Node.js (`if (typeof module !== 'undefined') module.exports = ...`). Não use APIs do navegador neles.
 - Código, comentários, interface e documentação em português do Brasil.
 - Textos claros e diretos, sem emojis.
 - Explicações físicas e numéricas devem ser conceitualmente corretas e citar referências bibliográficas. Ao mudar o modelo, o método ou as condições de contorno, atualize o `LEIAME.md` na mesma mudança.
@@ -34,14 +34,15 @@ Cada simulador tem:
 - `npm install`: instala a ferramenta de linha de comando do Tauri.
 - `npm run dev`: abre o aplicativo em modo de desenvolvimento.
 - `npm run build`: gera o instalador em `src-tauri/target/release/bundle/`.
-- `npm run validar`: roda a validação do simulador de ar (cerca de 1 minuto).
+- `npm run validar`: roda a validação do simulador de ar e confere que o motor separado dá o mesmo resultado que o cálculo direto (cerca de 1 minuto e meio).
 
 Requisitos para compilar: Node.js, Rust e as dependências de sistema do Tauri (https://v2.tauri.app/start/prerequisites/).
 
 ## Verificação
 
+- No simulador de ar, o cálculo roda num Web Worker (`js/trabalhador.js`, que carrega `lbm.js`, `cena.js` e `motor.js`). A interface não acessa o Solver: lê só o retrato dos campos em `E.sol`. Um dado novo do núcleo que a interface precise mostrar tem de ser incluído na resposta de `Nucleo.prototype.avancar` em `motor.js`.
 - Depois de mudar o núcleo numérico (por exemplo `src/simuladores/simulador-de-ar/js/lbm.js`), rode `npm run validar` e compare com a tabela do `LEIAME.md`. Resultado atual (contorno curvo): C_D,max = 3,27, C_L,max = 0,97, St = 0,298.
-- Depois de mudar a interface, abra o aplicativo (`npm run dev`) e confira a tela inicial, a abertura do simulador e que todos os cenários carregam sem erros. Para teste rápido sem compilar, sirva `src/` com um servidor local e abra no navegador; nesse modo `Plataforma.salvar` baixa o arquivo em vez de abrir a janela do sistema.
+- Depois de mudar a interface, abra o aplicativo (`npm run dev`) e confira a tela inicial, a abertura do simulador e que todos os cenários carregam sem erros. Para teste rápido sem compilar, sirva `src/` com um servidor local e abra no navegador; nesse modo `Plataforma.salvar` baixa o arquivo em vez de abrir a janela do sistema. Aberta por `file://`, a página não consegue criar o Web Worker e calcula na linha da interface; o painel Grandezas mostra o modo em uso.
 
 ## Fluxo de trabalho
 
