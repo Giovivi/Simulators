@@ -49,7 +49,7 @@ conferir('polígono com ligação mais fina que uma célula fica partido', r.obj
   var vao = c[0], d = (0.06 + vao) * Math.SQRT1_2, achou = false, n = 0;
   for (var k = 0; k < 8; k++) { // várias posições em relação à grade
     var o = k * 0.00125;
-    r = analisar([ret(0.5 + o, 0.25, 0.3, 0.06, 45), ret(0.5 + o + d, 0.25 - d, 0.3, 0.06, 45)]);
+    r = analisar([ret(0.5 + o, 0.25, 0.3, 0.06, 45), ret(0.5 + o + d, 0.25 + d, 0.3, 0.06, 45)]);
     if (r.frestas.some(function (q) { return !q.fechada; })) n++;
   }
   var txt = n + ' de 8 posições com aviso';

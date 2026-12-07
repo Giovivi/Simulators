@@ -398,6 +398,33 @@ var Cena = (function () {
     }
     passagens(function (j) { return tipo[j] === FLU && !larga[j]; }, false);
     if (temFechada) passagens(function (j) { return fechada[j] === 1; }, true);
+    // pedaços do mesmo tipo a até 2 células um do outro contam como uma fresta só (uma fenda longa entre dois
+    // objetos costuma aparecer em trechos, separados por pontos em que a grade abriu uma célula)
+    if (r.frestas.length > 1) {
+      var rotulo = new Int32Array(N).fill(-1), pai = r.frestas.map(function (f, k) { return k; });
+      var raiz = function (k) { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
+      r.frestas.forEach(function (f, k) {
+        for (var c = 0; c < f.celulas.length; c++) {
+          var cx0 = f.celulas[c] % nx, cy0 = (f.celulas[c] - cx0) / nx;
+          for (var oy = -2; oy <= 2; oy++) for (var ox = -2; ox <= 2; ox++) {
+            var qx = cx0 + ox, qy = cy0 + oy; if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+            var o = rotulo[qy * nx + qx];
+            if (o >= 0 && o !== k && r.frestas[o].fechada === f.fechada) pai[raiz(o)] = raiz(k);
+          }
+        }
+        for (c = 0; c < f.celulas.length; c++) rotulo[f.celulas[c]] = k;
+      });
+      var juntas = {};
+      r.frestas.forEach(function (f, k) {
+        var g = raiz(k), j = juntas[g];
+        if (!j) { juntas[g] = { lista: Array.prototype.slice.call(f.celulas), fechada: f.fechada }; return; }
+        Array.prototype.push.apply(j.lista, f.celulas);
+      });
+      r.frestas = Object.keys(juntas).map(function (g) {
+        var j = juntas[g], sx = 0, sy = 0; j.lista.forEach(function (c) { sx += c % nx; sy += (c / nx) | 0; });
+        return { celulas: new Int32Array(j.lista), fechada: j.fechada, cx: sx / j.lista.length + 0.5, cy: sy / j.lista.length + 0.5 };
+      });
+    }
     r.total = r.objetos.length + r.frestas.length + (r.vazamentos.length ? 1 : 0);
     return r;
   }
