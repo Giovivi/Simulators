@@ -8,6 +8,7 @@ Com ele dá para:
 - desenhar aberturas por onde o ar sai, paredes, vãos de porta e janela, círculos, retângulos giráveis e arredondados, polígonos e formas à mão livre;
 - abrir e fechar portas, janelas e saídas de ar;
 - ajustar a largura e a altura do domínio em metros, mantendo os objetos ou escalando a cena inteira, com réguas em metros nas bordas da visualização e a posição do cursor;
+- desenhar com medidas em metros (comprimento e ângulo do traço, raio, largura e altura) e encaixe na grade da régua e em pontas, cantos e arestas de outros objetos, e digitar a posição de cada objeto;
 - importar a imagem de uma planta, que fica de fundo com o mapa de cores por cima;
 - importar a silhueta de um veículo e medir os coeficientes de arrasto e de sustentação em túnel de vento;
 - ver velocidade, pressão, vorticidade e temperatura, com partículas, linhas de corrente, vetores e média no tempo;
@@ -27,6 +28,7 @@ Com ele dá para:
 | `js/carros.js` | habitáculos de carros reais em corte (geometria a partir das medidas publicadas) |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
+| `js/medidas.js` | pontos notáveis dos objetos, encaixe na grade e em objetos, textos de medida |
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
 | `capa.png` | imagem do cartão na tela inicial |
@@ -219,7 +221,9 @@ O fator $f \le 1$ é reduzido automaticamente quando o ar acelera muito em algum
 - *Manter os objetos*: os objetos conservam tamanho e posição em relação ao canto inferior esquerdo (chão e parede da esquerda). Elementos encostados na borda direita ou no teto acompanham essa borda, e os que vão de uma borda à oposta são esticados.
 - *Escalar tudo junto*: todas as coordenadas e dimensões, inclusive o comprimento característico $L$, são multiplicadas pelo mesmo fator $k$, mantendo a proporção. Velocidades e propriedades do fluido não mudam, então $Re = UL/\nu$ também é multiplicado por $k$: a cena escalada é geometricamente semelhante à original, mas não dinamicamente semelhante (Fox, McDonald e Pritchard, 2011, cap. 7).
 
-As réguas usam $x$ da esquerda para a direita e a altura $z$ medida a partir da borda de baixo ($z = L_y - y$, pois internamente $y$ cresce para baixo).
+As réguas usam $x$ da esquerda para a direita e a altura $z$ medida a partir da borda de baixo ($z = L_y - y$, pois internamente $y$ cresce para baixo). As mesmas coordenadas aparecem no grupo Posição do painel e nas medidas mostradas durante o desenho. Ângulos de traços e a rotação do retângulo são medidos no sentido anti-horário a partir do eixo $x$, com $z$ para cima.
+
+**Encaixe ao desenhar.** O encaixe só muda onde a geometria é colocada; não altera o modelo físico. Um ponto a menos de 10 pixels de uma ponta, canto, vértice, centro ou aresta de outro objeto, ou das bordas do domínio, é levado até ele; senão, com a grade ligada, vai para a marca mais próxima, com $x$ e $z$ múltiplos do passo (por padrão, a menor divisão da régua no zoom atual). Ao mover um objeto, o deslocamento é escolhido para que um dos seus pontos notáveis caia no alvo. Mesmo com coordenadas exatas, a simulação enxerga o objeto rasterizado na grade de células de lado $\Delta x$ (seção 2), então posições que diferem menos que $\Delta x$ podem dar o mesmo conjunto de células sólidas.
 
 Conversões usadas na tela e no CSV:
 
@@ -335,7 +339,7 @@ Pela norma SAE J1100, o espaço para a cabeça (H61) é a distância do ponto H 
 5. os tornozelos ficam à distância de L34 e L51 menos 254 mm dos pontos H; o pé do passageiro de trás fica 200 mm atrás do ponto H do motorista, sob o banco da frente (estimado);
 6. o para-brisa sai do forro 420 mm à frente do ponto H do motorista, com inclinação estimada por fotos de perfil (60° da vertical no Golf, 62° no Corolla, 57° no Compass). O painel, o volante e os bancos têm medidas típicas.
 
-Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, canela de 450 mm, cabeça com 190 mm de diâmetro, encosto inclinado 25° (27° atrás).
+Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, canela de 450 mm, cabeça com 190 mm de diâmetro, encosto inclinado 25° (27° atrás). A almofada do banco tem a frente 10° mais alta que a parte de trás e o apoio de cabeça acompanha a inclinação do encosto. Até dezembro de 2026, o sólido dos retângulos girados era rasterizado com a rotação no sentido oposto ao do contorno desenhado na tela; nos carros, o encosto aparecia inclinado para a frente. Resultados de cenas de carro salvos antes dessa correção não são comparáveis aos atuais.
 
 Almofadas, encostos e apoios de cabeça são retângulos girados. Em toda a cena, o ângulo de um retângulo é medido no sentido anti-horário, como no painel, e a mesma convenção vale para o desenho na tela e para as células sólidas da grade de cálculo (`Cena.ocupa`).
 
