@@ -248,10 +248,191 @@ var Cena = (function () {
   // dimensão transversal ao escoamento (para coeficientes)
   function alturaProjetada(e) { var b = caixa(e, 0); return b[3] - b[1]; }
 
+  /* O que a grade enxerga: detalhes pequenos demais para a resolução atual (LEIAME, seção 2.9).
+   * Trabalha sobre a grade já rasterizada (sol.tipo) e sobre a ocupação de cada sólido calculada de novo,
+   * sem os cortes dos vãos e sem a sobreposição de outros elementos. Critérios, com n_min = CELULAS_MIN:
+   *   objeto que sumiu:   nenhum centro de célula cai dentro dele;
+   *   objeto pequeno:     maior extensão (na direção x ou y) menor que n_min células;
+   *   objeto partido:     as células ocupadas formam mais de um pedaço (vizinhança de 8), embora a forma seja contínua;
+   *   passagem diagonal:  duas células de ar ligadas por uma direção diagonal do D2Q9 cujas duas vizinhas
+   *                       ortogonais são sólidas; a população diagonal atravessa o sólido;
+   *   fresta estreita:    região de ar que não cabe num bloco de n_min x n_min células de ar e liga pelo menos
+   *                       duas bocas (regiões mais largas, saídas de ar ou aberturas). Bolsões sem saída não contam;
+   *   fresta fechada:     o desenho deixa ar entre duas células vizinhas, mas a grade marcou as duas como sólido,
+   *                       e essa passagem perdida ligaria duas bocas. */
+  var CELULAS_MIN = 3;
+  function analisarResolucao(sol, elementos, dx) {
+    var nx = sol.nx, ny = sol.ny, N = nx * ny, tipo = sol.tipo, b = sol.bordas || {};
+    var SOL = LBM.SOLIDO, FLU = LBM.FLUIDO, nmin = CELULAS_MIN, i, x, y;
+    var r = { minimo: nmin, dx: dx, objetos: [], porElemento: {}, frestas: [], vazamentos: [] };
+
+    // objetos: ocupação própria de cada sólido
+    var marca = new Int32Array(N).fill(-1);
+    elementos.forEach(function (e, id) {
+      if (!SOLIDOS[e.tipo]) return;
+      var bb = caixa(e, dx);
+      var x0 = Math.max(0, Math.floor(bb[0] / dx) - 1), x1 = Math.min(nx - 1, Math.ceil(bb[2] / dx) + 1);
+      var y0 = Math.max(0, Math.floor(bb[1] / dx) - 1), y1 = Math.min(ny - 1, Math.ceil(bb[3] / dx) + 1);
+      var n = 0, mx0 = 1e9, my0 = 1e9, mx1 = -1, my1 = -1, celulas = [];
+      for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) {
+        if (!ocupa(e, (x + 0.5) * dx, (y + 0.5) * dx, dx)) continue;
+        n++; celulas.push(y * nx + x); marca[y * nx + x] = id;
+        if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y;
+      }
+      var info = { id: id, celulas: n, extensao: n ? Math.max(mx1 - mx0 + 1, my1 - my0 + 1) : 0, partes: 0 };
+      // tamanho desenhado, em células (maior lado da caixa envolvente), para comparar com o que a grade guardou
+      info.desenho = e.inverter ? 0 : Math.max(bb[2] - bb[0], bb[3] - bb[1]) / dx;
+      if (n) { // pedaços com vizinhança de 8 (a mesma ligação das direções do D2Q9)
+        var pilha = [], visto = id;
+        for (var c = 0; c < celulas.length; c++) {
+          var s = celulas[c]; if (marca[s] !== visto) continue;
+          info.partes++; marca[s] = -2 - id; pilha.push(s);
+          while (pilha.length) {
+            var p = pilha.pop(), px = p % nx, py = (p - px) / nx;
+            for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+              var qx = px + ox, qy = py + oy; if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+              var q = qy * nx + qx; if (marca[q] === visto) { marca[q] = -2 - id; pilha.push(q); }
+            }
+          }
+        }
+      }
+      r.porElemento[id] = info;
+      var problema = null;
+      if (!n) problema = 'sumiu';
+      else if (!e.inverter && info.extensao < nmin) problema = 'pequeno';
+      else if (info.partes > 1 && e.tipo !== 'mascara' && !e.inverter) problema = 'partido';
+      if (problema) { info.problema = problema; r.objetos.push(info); }
+    });
+
+    // passagens diagonais através de sólidos
+    for (y = 0; y < ny - 1; y++) for (x = 0; x < nx - 1; x++) {
+      var a = y * nx + x, d = a + nx + 1, h = a + 1, v = a + nx;
+      if (tipo[a] === FLU && tipo[d] === FLU && tipo[h] === SOL && tipo[v] === SOL) r.vazamentos.push(a, d);
+      if (tipo[h] === FLU && tipo[v] === FLU && tipo[a] === SOL && tipo[d] === SOL) r.vazamentos.push(h, v);
+    }
+    r.vazamentos = new Int32Array(r.vazamentos);
+
+    // frestas fechadas: entre duas células sólidas vizinhas (ou entre uma célula sólida e uma borda fechada)
+    // o desenho deixa ar livre, mas a grade marcou as duas como sólido. Só contam as que ligam duas bocas.
+    var cand = [];
+    elementos.forEach(function (e) { if (SOLIDOS[e.tipo]) cand.push({ e: e, b: caixa(e, dx) }); });
+    var dono = sol.dono;
+    function livre(px, py, d1, d2) { // d1, d2: donos das duas células, testados primeiro
+      if (d1 >= 0 && ocupa(elementos[d1], px, py, dx)) return false;
+      if (d2 >= 0 && d2 !== d1 && ocupa(elementos[d2], px, py, dx)) return false;
+      for (var c = 0; c < cand.length; c++) {
+        var bb = cand[c].b;
+        if (px >= bb[0] - dx && px <= bb[2] + dx && py >= bb[1] - dx && py <= bb[3] + dx && ocupa(cand[c].e, px, py, dx)) return false;
+      }
+      return true;
+    }
+    function segmentoLivre(x0, y0, x1, y1, d1, d2) { // amostras estritamente entre as pontas
+      for (var s = 1; s < 10; s++) { var t = s / 10; if (livre(x0 + t * (x1 - x0), y0 + t * (y1 - y0), d1, d2)) return true; }
+      return false;
+    }
+    var fechada = new Uint8Array(N), temFechada = false;
+    for (y = 0; y < ny; y++) for (x = 0; x < nx; x++) {
+      var ic = y * nx + x; if (tipo[ic] !== SOL) continue;
+      var xc = (x + 0.5) * dx, yc = (y + 0.5) * dx;
+      var da = dono[ic];
+      if (x + 1 < nx && tipo[ic + 1] === SOL && segmentoLivre(xc, yc, xc + dx, yc, da, dono[ic + 1])) { fechada[ic] = fechada[ic + 1] = 1; temFechada = true; }
+      if (y + 1 < ny && tipo[ic + nx] === SOL && segmentoLivre(xc, yc, xc, yc + dx, da, dono[ic + nx])) { fechada[ic] = fechada[ic + nx] = 1; temFechada = true; }
+      if ((x === 0 && !b.esquerda && segmentoLivre(xc, yc, 0, yc, da, -1)) || (x === nx - 1 && !b.direita && segmentoLivre(xc, yc, nx * dx, yc, da, -1)) ||
+          (y === 0 && !b.cima && segmentoLivre(xc, yc, xc, 0, da, -1)) || (y === ny - 1 && !b.baixo && segmentoLivre(xc, yc, xc, ny * dx, da, -1))) { fechada[ic] = 1; temFechada = true; }
+    }
+
+    // largura do ar: abertura morfológica com um bloco de 3 x 3 células. Uma célula de ar é "núcleo" se as oito
+    // vizinhas também são ar; é larga se estiver no núcleo ou encostada nele. Larga, então, é a célula que cabe num
+    // bloco de 3 x 3 células de ar: a passagem tem ao menos três nós de fluido de través em x, em y e nas diagonais.
+    function ar(x, y) { // bordas livres contam como ar; bordas fechadas, como parede
+      if (x < 0) return !!b.esquerda; if (x >= nx) return !!b.direita; if (y < 0) return !!b.cima; if (y >= ny) return !!b.baixo;
+      return tipo[y * nx + x] === FLU;
+    }
+    var nucleo = new Uint8Array(N), larga = new Uint8Array(N);
+    for (y = 0; y < ny; y++) for (x = 0; x < nx; x++)
+      if (tipo[y * nx + x] === FLU && ar(x + 1, y) && ar(x - 1, y) && ar(x, y + 1) && ar(x, y - 1) &&
+          ar(x + 1, y + 1) && ar(x - 1, y - 1) && ar(x + 1, y - 1) && ar(x - 1, y + 1)) nucleo[y * nx + x] = 1;
+    for (y = 0; y < ny; y++) for (x = 0; x < nx; x++) {
+      if (!nucleo[y * nx + x]) continue;
+      for (var dy = -1; dy <= 1; dy++) for (var dx2 = -1; dx2 <= 1; dx2++) {
+        var xx = x + dx2, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < nx && yy < ny) larga[yy * nx + xx] = 1;
+      }
+    }
+
+    // regiões (vizinhança de 4) e suas bocas: células de ar vizinhas que não fazem parte da região, agrupadas
+    // em pedaços que não se tocam (vizinhança de 8). Com duas bocas ou mais, a região é uma passagem.
+    var comp = new Int32Array(N).fill(-1), carimbo = new Int32Array(N).fill(-1), nComp = 0;
+    var V4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    function passagens(pertence, fechadaQ) {
+      for (var i0 = 0; i0 < N; i0++) {
+        if (comp[i0] >= 0 || !pertence(i0)) continue;
+        var lista = [i0], bocas = [];
+        comp[i0] = nComp;
+        for (var t = 0; t < lista.length; t++) {
+          var cel = lista[t], cx = cel % nx, cy = (cel - cx) / nx;
+          for (var m = 0; m < 4; m++) {
+            var x2 = cx + V4[m][0], y2 = cy + V4[m][1]; if (x2 < 0 || y2 < 0 || x2 >= nx || y2 >= ny) continue;
+            var vz = y2 * nx + x2;
+            if (pertence(vz)) { if (comp[vz] < 0) { comp[vz] = nComp; lista.push(vz); } }
+            else if (tipo[vz] !== SOL && carimbo[vz] !== nComp) { carimbo[vz] = nComp; bocas.push(vz); }
+          }
+        }
+        var grupos = 0, pilha = [];
+        for (var q0 = 0; q0 < bocas.length; q0++) {
+          if (carimbo[bocas[q0]] !== nComp) continue;
+          grupos++; carimbo[bocas[q0]] = -2; pilha.push(bocas[q0]);
+          while (pilha.length) {
+            var pb = pilha.pop(), pbx = pb % nx, pby = (pb - pbx) / nx;
+            for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+              var qx = pbx + ox, qy = pby + oy; if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+              var qb = qy * nx + qx; if (carimbo[qb] === nComp) { carimbo[qb] = -2; pilha.push(qb); }
+            }
+          }
+        }
+        if (grupos >= 2) {
+          var sx = 0, sy = 0; lista.forEach(function (c) { sx += c % nx; sy += (c / nx) | 0; });
+          r.frestas.push({ celulas: new Int32Array(lista), fechada: fechadaQ, cx: sx / lista.length + 0.5, cy: sy / lista.length + 0.5 });
+        }
+        nComp++;
+      }
+    }
+    passagens(function (j) { return tipo[j] === FLU && !larga[j]; }, false);
+    if (temFechada) passagens(function (j) { return fechada[j] === 1; }, true);
+    // pedaços do mesmo tipo a até 2 células um do outro contam como uma fresta só (uma fenda longa entre dois
+    // objetos costuma aparecer em trechos, separados por pontos em que a grade abriu uma célula)
+    if (r.frestas.length > 1) {
+      var rotulo = new Int32Array(N).fill(-1), pai = r.frestas.map(function (f, k) { return k; });
+      var raiz = function (k) { while (pai[k] !== k) k = pai[k] = pai[pai[k]]; return k; };
+      r.frestas.forEach(function (f, k) {
+        for (var c = 0; c < f.celulas.length; c++) {
+          var cx0 = f.celulas[c] % nx, cy0 = (f.celulas[c] - cx0) / nx;
+          for (var oy = -2; oy <= 2; oy++) for (var ox = -2; ox <= 2; ox++) {
+            var qx = cx0 + ox, qy = cy0 + oy; if (qx < 0 || qy < 0 || qx >= nx || qy >= ny) continue;
+            var o = rotulo[qy * nx + qx];
+            if (o >= 0 && o !== k && r.frestas[o].fechada === f.fechada) pai[raiz(o)] = raiz(k);
+          }
+        }
+        for (c = 0; c < f.celulas.length; c++) rotulo[f.celulas[c]] = k;
+      });
+      var juntas = {};
+      r.frestas.forEach(function (f, k) {
+        var g = raiz(k), j = juntas[g];
+        if (!j) { juntas[g] = { lista: Array.prototype.slice.call(f.celulas), fechada: f.fechada }; return; }
+        Array.prototype.push.apply(j.lista, f.celulas);
+      });
+      r.frestas = Object.keys(juntas).map(function (g) {
+        var j = juntas[g], sx = 0, sy = 0; j.lista.forEach(function (c) { sx += c % nx; sy += (c / nx) | 0; });
+        return { celulas: new Int32Array(j.lista), fechada: j.fechada, cx: sx / j.lista.length + 0.5, cy: sy / j.lista.length + 0.5 };
+      });
+    }
+    r.total = r.objetos.length + r.frestas.length + (r.vazamentos.length ? 1 : 0);
+    return r;
+  }
+
   // passos da rampa de partida das fontes: alguns tempos de travessia acústica do domínio (c_s = 1/sqrt(3))
   function passosRampa(sol) { return Math.round(4 * Math.sqrt(3) * Math.max(sol.nx, sol.ny)); }
 
-  return { propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, calcularQ: calcularQ, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
+  return { analisarResolucao: analisarResolucao, CELULAS_MIN: CELULAS_MIN, propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, calcularQ: calcularQ, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
     alturaProjetada: alturaProjetada, SOLIDOS: SOLIDOS, U_REDE: U_REDE, TAU_MIN: TAU_MIN };
 })();
 if (typeof module !== 'undefined') module.exports = Cena;
