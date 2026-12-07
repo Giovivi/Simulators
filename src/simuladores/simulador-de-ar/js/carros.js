@@ -131,8 +131,10 @@ var Carros = (function () {
     var off = 120 + 55; // tronco (raio 115) + metade da espessura do encosto
     var enc = [H[0] + n[0] * off + d[0] * 300, H[1] + n[1] * off + d[1] * 300]; // de 0 a 600 mm ao longo do tronco
     var apoio = [H[0] + 690 * SIN8 + 95 + 60 + 50, H[1] + 690 * COS8 - 60];
-    return { almofada: { c: [H[0] - larguraAlmofada / 2 + 120, H[1] - 140], w: larguraAlmofada, h: 100, rot: 10 }, // embaixo fica o vão por onde passam os pés de trás
-      encosto: { c: enc, w: 110, h: 600, rot: -encosto }, apoio: { c: apoio, w: 100, h: 210, rot: 8 } };
+    // rot anti-horário na tela (Cena.ocupa); x cresce para trás, então ângulo negativo inclina o topo para trás
+    // e levanta a frente da almofada
+    return { almofada: { c: [H[0] - larguraAlmofada / 2 + 120, H[1] - 140], w: larguraAlmofada, h: 100, rot: -10 }, // embaixo fica o vão por onde passam os pés de trás
+      encosto: { c: enc, w: 110, h: 600, rot: -encosto }, apoio: { c: apoio, w: 100, h: 210, rot: -8 } };
   }
 
   /* Monta a cena do simulador. op: { modelo, ocupantes, saidas: { painel, desemb, pes }, tempAr, T0, Tinicial,
