@@ -30,7 +30,7 @@
   function gravarEncaixe() { try { localStorage.setItem('simuladorAr.encaixe', JSON.stringify(E.encaixe)); } catch (err) { /* sem armazenamento local */ } }
 
   var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
-    poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', sonda: 'Sonda' };
+    poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', vetorial: 'Planta vetorial', sonda: 'Sonda' };
 
   var ICONES = {
     selecionar: '<path d="M6 3l12 9-5 1 3 7-3 1-3-7-4 4z"/>',
@@ -144,6 +144,13 @@
     var e = E.elementos[E.sel]; if (!e) return;
     if (e.tipo === 'mascara') { avisar('A planta importada não pode ser espelhada; espelhe a imagem antes de importar.', true); return; }
     if (e.tipo === 'circulo' || e.tipo === 'roda' || e.tipo === 'sonda') return; // simétricos em relação ao próprio centro
+    if (e.tipo === 'vetorial') { // reflete o desenho dentro da própria caixa (coordenadas locais de 0 a larg e de 0 a alt)
+      guardarHistorico(true);
+      var j = horizontal ? 0 : 1, lim = horizontal ? e.larg : e.alt;
+      e.camadas.forEach(function (c) { c.tracos.concat(c.aneis).forEach(function (q) { for (var k = j; k < q.length; k += 2) q[k] = lim - q[k]; }); });
+      if (e._ind) e._ind = {}; if (e._caminhos) e._caminhos = null;
+      reconstruir(); montarPainel(); return;
+    }
     guardarHistorico(true);
     var b = Cena.caixa(e, 0), c = horizontal ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
     var ref = function (v) { return 2 * c - v; };
@@ -681,6 +688,7 @@
     var s = E.vista.s;
     E.elementos.forEach(function (e, id) {
       var sel = id === E.sel;
+      if (e.tipo === 'vetorial') { desenharVetorial(e); if (sel) contorno(e, '#ffffff', 2); return; }
       if (e.tipo === 'roda') {
         var pr = paraTela(e.cx, e.cy), rr = e.r * s;
         ctx.fillStyle = '#fff'; ctx.strokeStyle = sel ? '#8fd3ff' : '#111'; ctx.lineWidth = Math.max(2, rr * 0.18);
@@ -918,6 +926,27 @@
       ctx.fillStyle = '#8fd3ff'; ctx.fillText(A.rotulo, lx + 5 * dpr, ly);
     }
   }
+  /* Linhas da planta vetorial sobre o mapa de cores: camadas ativas em branco, ignoradas em cinza claro (só referência,
+   * por exemplo portas e móveis). Os caminhos ficam guardados em unidades do desenho e a escala vai na transformação. */
+  function desenharVetorial(e) {
+    var chave = e.camadas.map(function (c) { return c.modo; }).join(',');
+    if (!e._caminhos || e._caminhos.chave !== chave) {
+      var ativo = new Path2D(), ref = new Path2D();
+      e.camadas.forEach(function (c) {
+        var P = c.modo === 'ignorar' ? ref : ativo;
+        c.tracos.forEach(function (q) { P.moveTo(q[0], q[1]); for (var k = 2; k < q.length; k += 2) P.lineTo(q[k], q[k + 1]); });
+        c.aneis.forEach(function (q) { P.moveTo(q[0], q[1]); for (var k = 2; k < q.length; k += 2) P.lineTo(q[k], q[k + 1]); P.closePath(); });
+      });
+      if (!Object.getOwnPropertyDescriptor(e, '_caminhos')) Object.defineProperty(e, '_caminhos', { value: null, configurable: true, writable: true });
+      e._caminhos = { chave: chave, ativo: ativo, ref: ref };
+    }
+    var k = E.vista.s * e.esc, p = paraTela(e.x0, e.y0), d0 = paraTela(0, 0);
+    ctx.save(); ctx.beginPath(); ctx.rect(d0[0], d0[1], E.cfg.largura * E.vista.s, E.cfg.altura * E.vista.s); ctx.clip(); // só dentro do domínio
+    ctx.setTransform(k, 0, 0, k, p[0], p[1]); ctx.lineWidth = 1 * dpr / k; ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(230,236,245,0.28)'; ctx.stroke(e._caminhos.ref);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.stroke(e._caminhos.ativo);
+    ctx.restore();
+  }
   function contorno(e, cor, lw) {
     ctx.strokeStyle = cor; ctx.lineWidth = lw * dpr; ctx.setLineDash(lw > 1.8 ? [6 * dpr, 4 * dpr] : []); ctx.beginPath();
     var s = E.vista.s, p;
@@ -930,6 +959,7 @@
     } else if (e.tipo === 'parede') { var a = paraTela(e.x1, e.y1), b = paraTela(e.x2, e.y2); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
     else if (e.tipo === 'poligono' || e.tipo === 'pincel') { e.pts.forEach(function (q, i) { p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }); if (e.tipo === 'poligono') ctx.closePath(); }
     else if (e.tipo === 'mascara') { p = paraTela(e.x0, e.y0); ctx.rect(p[0], p[1], e.mw * e.esc * s, e.mh * e.esc * s); }
+    else if (e.tipo === 'vetorial') { var cv = Cena.caixa(e, E.esc.dx); p = paraTela(cv[0], cv[1]); ctx.rect(p[0], p[1], (cv[2] - cv[0]) * s, (cv[3] - cv[1]) * s); }
     ctx.stroke(); ctx.setLineDash([]);
   }
   // etiqueta de medida: texto claro sobre fundo escuro, com o canto (x, y) em pixels de tela; alinhar: 'esq', 'meio' ou 'dir'
@@ -1070,7 +1100,7 @@
     if ('cx' in e) { e.cx += dx; e.cy += dy; }
     if (e.tipo === 'sonda') { e.x += dx; e.y += dy; }
     if (e.pts) e.pts.forEach(function (p) { p[0] += dx; p[1] += dy; });
-    if (e.tipo === 'mascara') { e.x0 += dx; e.y0 += dy; }
+    if (e.tipo === 'mascara' || e.tipo === 'vetorial') { e.x0 += dx; e.y0 += dy; }
   }
   function angParaDentro(x1, y1, x2, y2) {
     var nx = -(y2 - y1), ny = x2 - x1, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, cx = E.cfg.largura / 2 - mx, cy = E.cfg.altura / 2 - my;
@@ -1240,6 +1270,10 @@
 
   // ---------------- importação de imagem (planta ou silhueta de veículo) ----------------
   function importarImagem(arquivo, modo) {
+    var ext = (/\.([a-z0-9]+)$/i.exec(arquivo.name || '') || [])[1];
+    ext = ext ? ext.toLowerCase() : '';
+    if (modo === 'planta' && (ext === 'dxf' || ext === 'svg')) { importarVetorial(arquivo, ext); return; }
+    if (ext === 'dwg') { avisar('Arquivos DWG não podem ser lidos diretamente (o formato é fechado). No AutoCAD, use Salvar como e escolha DXF; depois importe o arquivo .dxf.'); return; }
     var leitor = new FileReader();
     leitor.onload = function () {
       var url = leitor.result, img = new Image();
@@ -1270,6 +1304,43 @@
       { tipo: 'abertura', x1: E.cfg.largura - 0.001, y1: 0, x2: E.cfg.largura - 0.001, y2: E.cfg.altura }];
     E.sel = 0; E.cfg.fatorU = 0.7; reconstruir(true); montarPainel(); montarPainelFluido(); montarPainelVisual();
     avisar('Planta importada (vista de cima, gravidade desligada). Ajuste o limiar e a espessura mínima de parede no painel. Use Vão para abrir portas e janelas, ou desenhe Saídas de ar e Aberturas nas janelas.', true);
+  }
+  // ---------------- planta vetorial (DXF do AutoCAD ou SVG) ----------------
+  function importarVetorial(arquivo, ext) {
+    var leitor = new FileReader();
+    leitor.onload = function () {
+      var des;
+      try { des = ext === 'dxf' ? Vetorial.lerDXF(String(leitor.result)) : LeitorSVG.ler(String(leitor.result)); }
+      catch (x) { avisar('Não consegui ler o arquivo: ' + x.message); return; }
+      var e = Vetorial.montarElemento(des, arquivo.name, { esp: 0.15 }); // parede comum de 15 cm: as duas faces de uma parede assim viram um sólido só
+      if (!e) { avisar('O arquivo não tem linhas, polilinhas, arcos nem círculos que possam virar paredes.'); return; }
+      aplicarVetorial(e, des);
+    };
+    leitor.onerror = function () { avisar('Não consegui abrir o arquivo.'); };
+    // DXF de versões antigas usa a página de código do Windows (latim 1); a partir do AutoCAD 2007, UTF-8
+    leitor.readAsText(arquivo, ext === 'dxf' ? 'windows-1252' : 'utf-8');
+  }
+  /* A planta define a cena: o domínio passa a ser a caixa do desenho com uma margem de ar em volta, vista de cima
+   * (sem gravidade), com vento entrando pela esquerda e saindo pela direita, como na planta por imagem. */
+  function aplicarVetorial(e, des) {
+    var L = e.larg * e.esc, H = e.alt * e.esc;
+    if (!(L > 0 && H > 0)) { avisar('O desenho não tem largura e altura: confira as camadas.'); return; }
+    var margem = Math.max(1, 0.15 * Math.max(L, H));
+    guardarHistorico(true);
+    E.cfg.largura = +(L + 2 * margem).toFixed(2); E.cfg.altura = +(H + 2 * margem).toFixed(2);
+    E.cfg.gravidade = false; E.cfg.paleta = 'turbo'; E.cfg.tunel = false; E.cfg.bordas = { cima: 'livre', baixo: 'livre' };
+    e.x0 = margem; e.y0 = margem;
+    E.elementos = [e,
+      { tipo: 'fonte', x1: 0.001, y1: 0, x2: 0.001, y2: E.cfg.altura, vel: 2, ang: 0, perfil: 'uniforme', espalhamento: 0, turb: 0.03, rajada: 0, giro: 0, periodo: 4, temp: null, nome: 'vento' },
+      { tipo: 'abertura', x1: E.cfg.largura - 0.001, y1: 0, x2: E.cfg.largura - 0.001, y2: E.cfg.altura }];
+    E.sel = 0; E.cfg.fatorU = 0.7; reconstruir(true); montarPainel(); montarPainelFluido(); montarPainelVisual(); montarPainelDominio();
+    var ativas = e.camadas.filter(function (c) { return c.modo !== 'ignorar'; }).length, ign = Object.keys(des.ignoradas || {});
+    var txt = 'Planta importada: ' + fmt(L, 2) + ' m x ' + fmt(H, 2) + ' m, ' + ativas + ' de ' + e.camadas.length + ' camadas viram paredes';
+    txt += e.unidadeEstimada ? '. O arquivo não informa a unidade; estimei ' + Vetorial.UNIDADES[e.unidade][0] + ' pelo tamanho. Confira no painel.' : '.';
+    if (ign.length) txt += ' Não viram geometria: ' + ign.map(function (t) { return t + ' (' + des.ignoradas[t] + ')'; }).join(', ') + '.';
+    if (des.blocosFaltando && des.blocosFaltando.length) txt += ' Blocos externos não encontrados: ' + des.blocosFaltando.join(', ') + '.';
+    txt += ' Escolha no painel quais camadas viram paredes.';
+    avisar(txt, true);
   }
   function importarPerfil(lum, w, h) {
     Plataforma.pedirNumero('Comprimento real do veículo, em metros:', '4.2').then(function (comp) { if (comp) aplicarPerfil(lum, w, h, comp); });
@@ -1446,6 +1517,7 @@
     poligono: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: arraste os vértices para mudar a forma; duplo clique num lado acrescenta um vértice e num vértice o apaga. Os quadrados da caixa mudam o tamanho e a bolinha de cima gira.',
     pincel: 'Obstáculo sólido desenhado à mão livre.\nNa tela: os quadrados da caixa mudam o tamanho e a bolinha de cima gira.',
     mascara: 'Imagem convertida em sólido: os pixels escuros viram parede.',
+    vetorial: 'Desenho vetorial (DXF do AutoCAD ou SVG) em escala real. As linhas das camadas ativas viram sólidos com a espessura escolhida; as camadas ignoradas aparecem só como referência, em cinza.',
     roda: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.',
     sonda: 'Mede o escoamento neste ponto ao longo do tempo. Arraste para mover; o gráfico aparece na seção Sonda.'
   };
@@ -1461,6 +1533,42 @@
       : 'Ligada: a superfície fica na temperatura escolhida e troca calor com o ar. Desligada: a superfície é isolada, sem fluxo de calor. Ligar também liga a simulação de temperatura.'));
     if (ativo) box.appendChild(campoNum('Temperatura', e.temp, -20, 120, 0.5, '°C', function (v) { e.temp = v; reconstruir(); }, { dec: 1 }));
     return box;
+  }
+  // unidades oferecidas no painel da planta vetorial (códigos de $INSUNITS do DXF, mais o px do SVG)
+  var UNIDADES_PAINEL = [4, 5, 14, 6, 1, 2, 'px'];
+  /* Muda a escala da planta (metros por unidade do desenho). A planta define a cena, então a cena inteira é
+   * escalada junto (domínio, saídas de ar, aberturas), como em Domínio > Escalar a cena; a espessura das
+   * linhas, que é uma escolha em metros, é mantida. */
+  function reescalarPlanta(e, novoEsc, unidade) {
+    if (!(novoEsc > 0)) return;
+    guardarHistorico(true);
+    var k = novoEsc / e.esc, esp = e.esp;
+    Dominio.redimensionar(E.cfg, E.elementos, E.cfg.largura * k, E.cfg.altura * k, 'escalar');
+    e.esc = novoEsc; e.esp = esp; e.unidade = unidade; e.unidadeEstimada = false;
+    E.cfg.largura = +E.cfg.largura.toFixed(3); E.cfg.altura = +E.cfg.altura.toFixed(3);
+    reconstruir(true); enquadrar(); montarPainel(); montarPainelFluido(); montarPainelVisual(); montarPainelDominio();
+  }
+  function montarPainelVetorial(box, e, r) {
+    var opcoes = UNIDADES_PAINEL.map(function (u) { return [u, Vetorial.UNIDADES[u][0]]; });
+    if (!Vetorial.UNIDADES[e.unidade] || UNIDADES_PAINEL.indexOf(e.unidade) < 0) opcoes.push([e.unidade || 0, Vetorial.UNIDADES[e.unidade] ? Vetorial.UNIDADES[e.unidade][0] : 'do arquivo']);
+    var sel = el('select', {});
+    opcoes.forEach(function (o) { var op = el('option', { value: String(o[0]), texto: o[1] }); if (String(o[0]) === String(e.unidade)) op.selected = true; sel.appendChild(op); });
+    sel.addEventListener('change', function () { var u = isNaN(+sel.value) ? sel.value : +sel.value; if (Vetorial.UNIDADES[u]) reescalarPlanta(e, Vetorial.UNIDADES[u][1], u); });
+    box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Unidade do desenho' + (e.unidadeEstimada ? ' (estimada)' : ''),
+      'Unidade em que o desenho foi feito. O DXF costuma informá-la no cabeçalho ($INSUNITS); quando não informa, ela é estimada pelo tamanho do desenho e aparece como estimada. Confira pelas réguas: uma porta comum tem cerca de 0,8 m. Mudar a unidade escala a cena inteira.'), sel])]));
+    box.appendChild(campoNum('Largura real', e.larg * e.esc, 0.5, 200, 0.01, 'm', function (v) { reescalarPlanta(e, v / e.larg, 0); }, { dec: 2, semBarra: true,
+      dica: 'Largura das camadas usadas, em metros. Use para acertar a escala de um desenho sem unidade conhecida; a cena inteira acompanha.' }));
+    box.appendChild(campoNum('Espessura das linhas', e.esp, 0, 0.6, 0.01, 'm', function (v) { e.esp = v; r(); }, { dec: 2,
+      dica: 'Cada linha das camadas ativas vira um sólido com esta espessura. Com 15 cm, as duas faces de uma parede comum viram um sólido só. Abaixo de cerca de 1,5 célula vale o mínimo de 1,5 célula, para o ar não vazar pelas diagonais.' }));
+    var g = grupo('Camadas (' + e.camadas.length + ')', true, 'Camadas (layers) do desenho. Linhas: cada linha vira sólido. Preencher: além disso, o interior das formas fechadas fica sólido (uma forma dentro de outra volta a ser vazia). Ignorar: aparece só como referência, sem efeito no ar. Cotas, textos, móveis, portas e janelas começam ignorados pelo nome da camada.');
+    e.camadas.forEach(function (c) {
+      var s = el('select', {});
+      [['linhas', 'Linhas'], ['preencher', 'Preencher'], ['ignorar', 'Ignorar']].forEach(function (o) { var op = el('option', { value: o[0], texto: o[1] }); if (o[0] === c.modo) op.selected = true; s.appendChild(op); });
+      s.addEventListener('change', function () { guardarHistorico(true); c.modo = s.value; r(); });
+      var n = c.tracos.length + c.aneis.length;
+      g.appendChild(el('div', { class: 'campo' }, [el('label', {}, [el('span', { texto: c.nome, title: n + ' linhas e formas', class: 'nome-camada' }), s])]));
+    });
+    box.appendChild(g);
   }
   var refSel = {};
   function montarPainel() {
@@ -1507,6 +1615,9 @@
         ajuste.appendChild(campoCaixa('Inverter cores', e.inverter, function (v) { e.inverter = v; limiarizar(e); r(); }, 'Use quando as paredes são claras sobre fundo escuro.'));
         box.appendChild(ajuste);
       }
+      box.appendChild(campoTemp(e));
+    } else if (e.tipo === 'vetorial') {
+      montarPainelVetorial(box, e, r);
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'roda') {
       box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
@@ -1933,7 +2044,7 @@
 
   // ---------------- comparação lado a lado ----------------
   function guardarComparacao() {
-    var c = coefTotais(), sel = $('selCenario'), nome = E.elementos.some(function (e) { return e.tipo === 'mascara'; }) ? 'Imagem importada' : sel.options[sel.selectedIndex].text;
+    var c = coefTotais(), sel = $('selCenario'), nome = E.elementos.some(function (e) { return e.tipo === 'mascara' || e.tipo === 'vetorial'; }) ? 'Planta importada' : sel.options[sel.selectedIndex].text;
     var url = tela.toDataURL('image/png');
     E.comparacoes.push({ img: url, nome: nome, cd: c ? c.cd : null, cl: c ? c.cl : null, t: E.tempo, media: E.media });
     if (E.comparacoes.length > 3) E.comparacoes.shift();

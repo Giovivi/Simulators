@@ -42,10 +42,84 @@ var Cena = (function () {
       case 'mascara': // planta importada: grade booleana própria
         var mx = Math.floor((x - e.x0) / e.esc), my = Math.floor((y - e.y0) / e.esc);
         return mx >= 0 && my >= 0 && mx < e.mw && my < e.mh && e.dados[my * e.mw + mx] === 1;
+      case 'vetorial': return ocupaVetorial(e, x, y, dx);
     }
     return false;
   }
-  var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1 };
+  var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1, vetorial: 1 };
+
+  /* Planta vetorial importada (js/vetorial.js): as linhas das camadas ativas viram sólidos de espessura e.esp
+   * (no mínimo cerca de 1,5 célula, como a parede, para o ar não vazar pelas diagonais) e, nas camadas em modo
+   * 'preencher', o interior das formas fechadas também, pela regra par-ímpar. Uma planta tem milhares de
+   * segmentos, então o teste usa um índice em grade uniforme (baldes), montado uma vez por espessura e
+   * guardado no próprio elemento fora da enumeração (não vai para o arquivo nem para o Web Worker). */
+  function indiceVetorial(e, dx) {
+    var r = Math.max(e.esp / 2, 0.75 * dx) / e.esc, chave = r + '|' + e.camadas.map(function (c) { return c.modo; }).join(',');
+    if (!e._ind) Object.defineProperty(e, '_ind', { value: {}, configurable: true, writable: true });
+    if (e._ind[chave]) return e._ind[chave];
+    if (Object.keys(e._ind).length > 4) e._ind = {}; // espessuras e modos antigos
+    var segs = [], bordas = [], b = [Infinity, Infinity, -Infinity, -Infinity];
+    function seg(lista, x1, y1, x2, y2) { lista.push(x1, y1, x2, y2); }
+    e.camadas.forEach(function (c) {
+      if (c.modo === 'ignorar') return;
+      c.tracos.forEach(function (p) { for (var k = 0; k + 3 < p.length; k += 2) seg(segs, p[k], p[k + 1], p[k + 2], p[k + 3]); });
+      c.aneis.forEach(function (p) {
+        for (var k = 0; k < p.length; k += 2) {
+          var j = (k + 2) % p.length; seg(segs, p[k], p[k + 1], p[j], p[j + 1]);
+          if (c.modo === 'preencher') seg(bordas, p[k], p[k + 1], p[j], p[j + 1]);
+        }
+      });
+    });
+    for (var k = 0; k < segs.length; k += 2) { var x = segs[k], y = segs[k + 1]; if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; }
+    var ind = { chave: chave, r: r, segs: segs, bordas: bordas, vazio: !segs.length };
+    if (ind.vazio) { ind.caixa = [0, 0, 0, 0]; e._ind[chave] = ind; return ind; }
+    b[0] -= r; b[1] -= r; b[2] += r; b[3] += r;
+    var h = Math.max(2 * r, Math.max(b[2] - b[0], b[3] - b[1]) / 400), gx = Math.ceil((b[2] - b[0]) / h) + 1, gy = Math.ceil((b[3] - b[1]) / h) + 1;
+    // baldes em formato compacto (CSR): primeiro conta, depois preenche
+    function baldes(lista, raio, soLinhas) {
+      var n = lista.length / 4, cont = new Int32Array(gx * gy + 1), pass;
+      for (pass = 0; pass < 2; pass++) {
+        var idx = pass ? new Int32Array(cont[gx * gy]) : null, pos = pass ? cont.slice() : null;
+        for (var s = 0; s < n; s++) {
+          var x1 = lista[4 * s], y1 = lista[4 * s + 1], x2 = lista[4 * s + 2], y2 = lista[4 * s + 3];
+          var i0 = soLinhas ? 0 : Math.floor((Math.min(x1, x2) - raio - b[0]) / h), i1 = soLinhas ? 0 : Math.floor((Math.max(x1, x2) + raio - b[0]) / h);
+          var j0 = Math.floor((Math.min(y1, y2) - raio - b[1]) / h), j1 = Math.floor((Math.max(y1, y2) + raio - b[1]) / h);
+          i0 = Math.max(0, i0); j0 = Math.max(0, j0); i1 = Math.min(gx - 1, i1); j1 = Math.min(gy - 1, j1);
+          for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) { var c = j * gx + i; if (pass) idx[pos[c]++] = s; else cont[c + 1]++; }
+        }
+        if (!pass) for (var c2 = 0; c2 < gx * gy; c2++) cont[c2 + 1] += cont[c2];
+      }
+      return { ini: cont, idx: idx };
+    }
+    ind.b = b; ind.h = h; ind.gx = gx; ind.gy = gy;
+    ind.bs = baldes(segs, r, false);
+    ind.bf = baldes(bordas, 0, true); // para o teste par-ímpar: arestas por faixa horizontal (coluna 0 da grade)
+    ind.caixa = b;
+    e._ind[chave] = ind;
+    return ind;
+  }
+  function ocupaVetorial(e, x, y, dx) {
+    var ind = indiceVetorial(e, dx); if (ind.vazio) return false;
+    var lx = (x - e.x0) / e.esc, ly = (y - e.y0) / e.esc, b = ind.b;
+    if (lx < b[0] || ly < b[1] || lx > b[2] || ly > b[3]) return false;
+    var i = Math.min(ind.gx - 1, Math.floor((lx - b[0]) / ind.h)), j = Math.min(ind.gy - 1, Math.floor((ly - b[1]) / ind.h));
+    var S = ind.segs, r2 = ind.r * ind.r, bs = ind.bs, c = j * ind.gx + i, k, s;
+    for (k = bs.ini[c]; k < bs.ini[c + 1]; k++) {
+      s = 4 * bs.idx[k];
+      var x1 = S[s], y1 = S[s + 1], ex = S[s + 2] - x1, ey = S[s + 3] - y1, L2 = ex * ex + ey * ey;
+      var t = L2 > 0 ? ((lx - x1) * ex + (ly - y1) * ey) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      var qx = x1 + t * ex - lx, qy = y1 + t * ey - ly;
+      if (qx * qx + qy * qy <= r2) return true;
+    }
+    var B = ind.bordas; if (!B.length) return false;
+    var bf = ind.bf, linha = j * ind.gx, dentro = false;
+    for (k = bf.ini[linha]; k < bf.ini[linha + 1]; k++) {
+      s = 4 * bf.idx[k];
+      var xi = B[s], yi = B[s + 1], xj = B[s + 2], yj = B[s + 3];
+      if (((yi > ly) !== (yj > ly)) && (lx < (xj - xi) * (ly - yi) / (yj - yi) + xi)) dentro = !dentro;
+    }
+    return dentro;
+  }
 
   /* Propriedades do ar seco a pressão p (padrão: 1 atm) e temperatura T em °C.
    * Densidade pela equação dos gases ideais, rho = p/(R T).
@@ -241,6 +315,7 @@ var Cena = (function () {
         e.pts.forEach(function (p) { b[0] = Math.min(b[0], p[0] - r); b[1] = Math.min(b[1], p[1] - r); b[2] = Math.max(b[2], p[0] + r); b[3] = Math.max(b[3], p[1] + r); });
         return b;
       case 'mascara': return [e.x0, e.y0, e.x0 + e.mw * e.esc, e.y0 + e.mh * e.esc];
+      case 'vetorial': var cv = indiceVetorial(e, dx || 0).caixa; return [e.x0 + cv[0] * e.esc, e.y0 + cv[1] * e.esc, e.x0 + cv[2] * e.esc, e.y0 + cv[3] * e.esc];
       case 'sonda': return [e.x, e.y, e.x, e.y];
     }
     return [0, 0, 0, 0];
@@ -300,7 +375,7 @@ var Cena = (function () {
       var problema = null;
       if (!n) problema = 'sumiu';
       else if (!e.inverter && info.extensao < nmin) problema = 'pequeno';
-      else if (info.partes > 1 && e.tipo !== 'mascara' && !e.inverter) problema = 'partido';
+      else if (info.partes > 1 && e.tipo !== 'mascara' && e.tipo !== 'vetorial' && !e.inverter) problema = 'partido'; // plantas têm várias peças separadas
       if (problema) { info.problema = problema; r.objetos.push(info); }
     });
 

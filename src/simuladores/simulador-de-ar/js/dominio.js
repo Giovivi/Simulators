@@ -17,6 +17,7 @@ var Dominio = (function () {
       inc(e.cx - hw, e.cy - hh); inc(e.cx + hw, e.cy + hh);
     }
     if (e.tipo === 'mascara') { inc(e.x0, e.y0); inc(e.x0 + e.mw * e.esc, e.y0 + e.mh * e.esc); }
+    if (e.tipo === 'vetorial') { inc(e.x0, e.y0); inc(e.x0 + e.larg * e.esc, e.y0 + e.alt * e.esc); }
     return b;
   }
 
@@ -51,7 +52,7 @@ var Dominio = (function () {
       if (e.pts) e.pts.forEach(function (p) { p[0] = fx(p[0]); p[1] = fy(p[1]); });
       if (e.tipo === 'sonda') { e.x = fx(e.x); e.y = fy(e.y); }
       if (e.tipo === 'circulo' || e.tipo === 'roda') { e.cx += modoX === 'deslocar' ? dL : 0; e.cy += modoY === 'deslocar' ? dH : 0; }
-      if (e.tipo === 'mascara') { e.x0 += modoX === 'deslocar' ? dL : 0; e.y0 += modoY === 'deslocar' ? dH : 0; }
+      if (e.tipo === 'mascara' || e.tipo === 'vetorial') { e.x0 += modoX === 'deslocar' ? dL : 0; e.y0 += modoY === 'deslocar' ? dH : 0; }
       if (e.tipo === 'retangulo') {
         var reto = Math.abs(Math.sin(e.rot * Math.PI / 90)) < 1e-9; // 0, 90, 180 ou 270 graus
         var vira = reto && Math.abs(Math.sin(e.rot * Math.PI / 180)) > 0.5; // 90 ou 270: largura na vertical
@@ -71,7 +72,7 @@ var Dominio = (function () {
 
   function escalarElemento(e, k) {
     ['x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'w', 'h', 'raioCanto', 'esp', 'raio', 'x', 'y', 'x0', 'y0', 'esc'].forEach(function (c) {
-      if (typeof e[c] === 'number' && !(e.tipo === 'sonda' && (c === 'r')) && !(c === 'esc' && e.tipo !== 'mascara')) e[c] *= k;
+      if (typeof e[c] === 'number' && !(e.tipo === 'sonda' && (c === 'r')) && !(c === 'esc' && e.tipo !== 'mascara' && e.tipo !== 'vetorial')) e[c] *= k;
     });
     if (e.pts) e.pts.forEach(function (p) { p[0] *= k; p[1] *= k; });
     if (typeof e.zref === 'number') e.zref *= k;
