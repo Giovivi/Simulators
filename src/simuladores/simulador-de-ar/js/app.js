@@ -13,7 +13,7 @@
     campo: 'velocidade', particulas: true, linhas: false, vetores: false, media: false,
     escalaFixa: false, faixa: [0, 1], faixaFixa: [0, 1],
     velocidade: 'max', ritmo: null, passosPorSeg: 0, metaIgnorada: null,
-    vista: { s: 1, ox: 0, oy: 0 }, historico: [], ultimoHist: 0,
+    vista: { s: 1, ox: 0, oy: 0 }, historico: [], refazer: [], ultimoHist: 0, copia: null,
     desenho: null, arrasto: null, poligono: null,
     buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
     forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: [],
@@ -45,7 +45,7 @@
     ['importar', 'Importar planta', 'I'], ['importarPerfil', 'Importar veículo', 'K']
   ];
   var DICAS = {
-    selecionar: 'Clique para selecionar e arraste para mover. Nas formas, os quadrados mudam o tamanho, a bolinha de cima gira e, no polígono, os vértices se arrastam. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade.',
+    selecionar: 'Clique para selecionar e arraste para mover. Nas formas, os quadrados mudam o tamanho, a bolinha de cima gira e, no polígono, os vértices se arrastam. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade. As setas do teclado movem o selecionado uma célula (Shift: dez; Alt: um décimo).',
     fonte: 'Arraste um traço onde o ar sai. A seta começa perpendicular ao traço, apontando para dentro do ambiente.',
     abertura: 'Arraste um traço por onde o ar pode sair do ambiente (pressão ambiente).',
     parede: 'Arraste para criar a parede. As pontas se encaixam em paredes existentes. Shift prende o ângulo.',
@@ -72,14 +72,78 @@
   }
   function rle(a) { var r = [], v = a[0], n = 0; for (var i = 0; i < a.length; i++) { if (a[i] === v) n++; else { r.push(n); v = a[i]; n = 1; } } r.push(n); return { inicio: a[0], runs: r }; }
   function derle(o, N) { var a = new Uint8Array(N), v = o.inicio, p = 0; o.runs.forEach(function (n) { a.fill(v, p, p + n); p += n; v = 1 - v; }); return a; }
+  // Histórico: E.historico guarda estados anteriores (Desfazer) e E.refazer os desfeitos (Refazer).
+  // Qualquer mudança nova apaga o que havia para refazer.
+  function empilhar(estado) {
+    E.historico.push(estado); if (E.historico.length > 60) E.historico.shift();
+    E.refazer = []; atualizarBotoesHistorico();
+  }
   function guardarHistorico(forcar) {
     var agora = performance.now();
-    if (!forcar && agora - E.ultimoHist < 800) return;
-    E.ultimoHist = agora; E.historico.push(serializar()); if (E.historico.length > 60) E.historico.shift();
+    if (!forcar && agora - E.ultimoHist < 800) return; // agrupa ajustes seguidos (teclas repetidas) num passo só
+    E.ultimoHist = agora; empilhar(serializar());
+  }
+  function aplicarEstado(txt) {
+    var o = desserializar(txt); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; E.sondaHist = {}; E.ultimoHist = 0;
+    reconstruir(); montarPainel(); atualizarBotoesHistorico();
   }
   function desfazer() {
     if (!E.historico.length) return;
-    var o = desserializar(E.historico.pop()); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(); montarPainel();
+    E.refazer.push(serializar()); aplicarEstado(E.historico.pop());
+  }
+  function refazer() {
+    if (!E.refazer.length) return;
+    var r = E.refazer.pop(); E.historico.push(serializar()); aplicarEstado(r);
+  }
+  function atualizarBotoesHistorico() { $('btDesfazer').disabled = !E.historico.length; $('btRefazer').disabled = !E.refazer.length; }
+
+  // ---------------- copiar, colar, duplicar, mover e espelhar o selecionado ----------------
+  function copiarElemento(e) { // cópia independente; a planta importada leva a grade (dados) e a imagem de origem (_lum)
+    var raso = {}; for (var k in e) if (k !== 'dados') raso[k] = e[k];
+    var c = clonar(raso);
+    if (e.dados) c.dados = e.dados.slice();
+    if (e._lum) Object.defineProperty(c, '_lum', { value: e._lum, enumerable: false });
+    return c;
+  }
+  function deslocamentoColar() { return [E.cfg.largura * 0.03, E.cfg.altura * 0.03]; }
+  function inserirCopia(c) { guardarHistorico(true); E.elementos.push(c); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); }
+  function copiar() { var e = E.elementos[E.sel]; if (!e) return false; E.copia = { e: copiarElemento(e), n: 0 }; return true; }
+  function recortar() { if (copiar()) apagarSelecionado(); }
+  function colar() { // cada colagem seguida desloca a cópia um pouco mais, para não ficarem sobrepostas
+    if (!E.copia) return;
+    var c = copiarElemento(E.copia.e), d = deslocamentoColar(); E.copia.n++;
+    mover(c, d[0] * E.copia.n, d[1] * E.copia.n); inserirCopia(c);
+  }
+  function duplicar() {
+    var e = E.elementos[E.sel]; if (!e) return;
+    var c = copiarElemento(e), d = deslocamentoColar(); mover(c, d[0], d[1]); inserirCopia(c);
+  }
+  function apagarSelecionado() {
+    if (E.sel < 0) return;
+    guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel();
+  }
+  // setas do teclado: o desenho acompanha na hora; a grade é refeita quando as teclas param
+  function moverComTeclado(dx, dy) {
+    var e = E.elementos[E.sel]; if (!e) return;
+    guardarHistorico(); mover(e, dx, dy); atualizarCamposSelecao();
+    clearTimeout(E.timerSetas); E.timerSetas = setTimeout(function () { reconstruir(); montarPainel(); }, 200);
+  }
+  // Reflexão em torno do eixo vertical (horizontal = true, troca esquerda e direita) ou horizontal
+  // que passa pelo centro da caixa do objeto. Ângulos medidos no sentido anti-horário a partir de +x:
+  // a reflexão esquerda-direita leva θ em 180° - θ e a de cima-baixo leva θ em -θ.
+  function espelhar(horizontal) {
+    var e = E.elementos[E.sel]; if (!e) return;
+    if (e.tipo === 'mascara') { avisar('A planta importada não pode ser espelhada; espelhe a imagem antes de importar.', true); return; }
+    if (e.tipo === 'circulo' || e.tipo === 'roda' || e.tipo === 'sonda') return; // simétricos em relação ao próprio centro
+    guardarHistorico(true);
+    var b = Cena.caixa(e, 0), c = horizontal ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
+    var ref = function (v) { return 2 * c - v; };
+    if ('x1' in e) { if (horizontal) { e.x1 = ref(e.x1); e.x2 = ref(e.x2); } else { e.y1 = ref(e.y1); e.y2 = ref(e.y2); } }
+    if (e.pts) e.pts.forEach(function (p) { if (horizontal) p[0] = ref(p[0]); else p[1] = ref(p[1]); });
+    if (e.tipo === 'retangulo') e.rot = normAng(-(e.rot || 0));
+    // a oscilação da direção (giro) não troca de sinal: a reflexão só a defasa de meio período
+    if (e.tipo === 'fonte') e.ang = normAng(horizontal ? 180 - e.ang : -e.ang);
+    reconstruir(); montarPainel();
   }
   function avisar(txt, info) { var a = $('aviso'); if (!txt) { a.hidden = true; return; } a.hidden = false; a.textContent = txt; a.className = 'aviso' + (info ? ' info' : ''); }
 
@@ -658,8 +722,7 @@
   };
   function iniciarArrastoForma(h, w) {
     var e = E.elementos[E.sel], f = moldura(e);
-    guardarHistorico(true);
-    E.arrasto = { forma: h, orig: clonar(e), f: f, a0: angDoCentro(f, w[0], w[1]), moveu: false, mouse: w };
+    E.arrasto = { forma: h, orig: clonar(e), f: f, a0: angDoCentro(f, w[0], w[1]), moveu: false, mouse: w, estado: serializar() };
     tela.style.cursor = cursorAlca(h);
   }
   function arrastarForma(A, w, shift) {
@@ -918,11 +981,12 @@
     if (ev.button !== 0) return;
     if (f === 'selecionar') {
       var alca = alcaEm(p);
-      if (alca) { guardarHistorico(true); E.arrasto = alca === 'seta' ? { seta: true } : { ponta: alca }; tela.style.cursor = alca === 'seta' ? 'grabbing' : 'move'; return; }
+      // o estado de antes só entra no histórico se o arrasto mudar algo (um clique simples não ocupa o Desfazer)
+      if (alca) { E.arrasto = alca === 'seta' ? { seta: true } : { ponta: alca }; E.arrasto.estado = serializar(); tela.style.cursor = alca === 'seta' ? 'grabbing' : 'move'; return; }
       var af = alcaFormaEm(p); if (af) { iniciarArrastoForma(af, w); return; }
       var antes = E.sel; E.alcaLado = null;
       if (!ladoPoligonoEm(E.elementos[E.sel], w[0], w[1])) { E.sel = acertar(w[0], w[1]); montarPainel(); } // clique no lado mantém a seleção (duplo clique acrescenta vértice)
-      if (E.sel >= 0) { guardarHistorico(true); E.arrasto = { mover: true, x: w[0], y: w[1], moveu: false, alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) }; }
+      if (E.sel >= 0) E.arrasto = { mover: true, x: w[0], y: w[1], moveu: false, estado: serializar(), alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) };
       return;
     }
     if (f === 'borracha') { var id = acertar(w[0], w[1]); if (id >= 0) { guardarHistorico(true); E.elementos.splice(id, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } return; }
@@ -941,6 +1005,7 @@
     var p = posMouse(ev), w = paraMundo(p[0], p[1]), A = E.arrasto;
     if (E.poligono) E.poligono.mouse = w;
     if (ev.target === tela) mostrarCursor(w);
+    if (A && A.estado && !A.registrado) { empilhar(A.estado); E.ultimoHist = performance.now(); A.registrado = true; }
     if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
     if (A && A.seta) { // direção pelo ângulo e velocidade pelo comprimento da seta; Ctrl muda só a direção
       var e = E.elementos[E.sel], m = meioTela(e), dxp = p[0] - m[0], dyp = p[1] - m[1], ang = Math.atan2(-dyp, dxp) * 180 / Math.PI;
@@ -973,11 +1038,11 @@
   window.addEventListener('mouseup', function () {
     var A = E.arrasto; E.arrasto = null;
     if (A && (A.seta || A.ponta || A.forma)) tela.style.cursor = 'default';
-    if (A && A.forma) { if (A.moveu) { reconstruir(); montarPainel(); } else E.historico.pop(); return; }
+    if (A && A.forma) { if (A.moveu) { reconstruir(); montarPainel(); } return; }
+    if (A && (A.seta || A.ponta) && !A.registrado) return; // clique na alça sem arrastar
     if (A && (A.seta || A.ponta || (A.mover && A.moveu))) { reconstruir(); montarPainel(); return; }
-    if (A && A.mover && !A.moveu) {
-      if (A.alternar) { var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return; } // clique no item já selecionado: abre/fecha
-      E.historico.pop();
+    if (A && A.mover && !A.moveu && A.alternar) { // clique no item já selecionado: abre/fecha
+      empilhar(A.estado); var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return;
     }
     var d = E.desenho; if (!d) return; E.desenho = null;
     var L = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), min = E.esc.dx * 1.5;
@@ -1023,9 +1088,19 @@
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
     if (ev.key === 'Escape') { E.poligono = null; E.desenho = null; E.sel = -1; montarPainel(); return; }
     if (ev.key === 'Enter' && E.poligono) { fecharPoligono(); return; }
-    if ((ev.key === 'Delete' || ev.key === 'Backspace') && E.sel >= 0) { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); ev.preventDefault(); return; }
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { desfazer(); ev.preventDefault(); return; }
+    if ((ev.key === 'Delete' || ev.key === 'Backspace') && E.sel >= 0) { apagarSelecionado(); ev.preventDefault(); return; }
+    var k = ev.key.toLowerCase(), ctrl = ev.ctrlKey || ev.metaKey;
+    if (ctrl && !ev.altKey) {
+      var acao = { z: ev.shiftKey ? refazer : desfazer, y: refazer, c: copiar, x: recortar, v: colar, d: duplicar }[k];
+      if (acao) { acao(); ev.preventDefault(); return; }
+    }
     var ef = E.elementos[E.sel];
+    if (ef && /^Arrow/.test(ev.key) && !ctrl) { // uma célula; Shift: dez células; Alt: um décimo de célula
+      var passo = E.esc.dx * (ev.shiftKey ? 10 : ev.altKey ? 0.1 : 1);
+      moverComTeclado(ev.key === 'ArrowLeft' ? -passo : ev.key === 'ArrowRight' ? passo : 0, ev.key === 'ArrowUp' ? -passo : ev.key === 'ArrowDown' ? passo : 0);
+      ev.preventDefault(); return;
+    }
+    if (ef && ev.shiftKey && !ctrl && !ev.altKey && (k === 'h' || k === 'v')) { espelhar(k === 'h'); ev.preventDefault(); return; }
     if (ef && ef.tipo === 'fonte' && /^[\[\]+=\-]$/.test(ev.key)) { // [ e ] giram 5°; + e - mudam a velocidade em 0,5 m/s
       guardarHistorico();
       if (ev.key === '[') ef.ang = normAng(ef.ang + 5); else if (ev.key === ']') ef.ang = normAng(ef.ang - 5);
@@ -1257,10 +1332,19 @@
       box.appendChild(refSel.forca = el('div', { class: 'grandezas' }));
       atualizarForca();
     }
-    box.appendChild(el('div', { class: 'linha', style: 'margin-top:8px' }, [
-      el('button', { texto: 'Duplicar', onclick: function () { guardarHistorico(true); var c = clonar(E.elementos[E.sel]); mover(c, E.cfg.largura * 0.03, E.cfg.altura * 0.03); if (E.elementos[E.sel]._lum) Object.defineProperty(c, '_lum', { value: E.elementos[E.sel]._lum }); if (c.tipo === 'mascara') c.dados = E.elementos[E.sel].dados.slice(); E.elementos.push(c); E.sel = E.elementos.length - 1; reconstruir(); montarPainel(); } }),
-      el('button', { texto: 'Apagar', 'data-dica': 'Tecla Delete. Ctrl+Z desfaz.', onclick: function () { guardarHistorico(true); E.elementos.splice(E.sel, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } })
+    var simetrico = e.tipo === 'circulo' || e.tipo === 'roda' || e.tipo === 'sonda';
+    if (!simetrico && e.tipo !== 'mascara') {
+      box.appendChild(el('div', { class: 'linha acoes' }, [
+        el('span', { texto: 'Espelhar' }),
+        el('button', { texto: 'Horizontal', 'data-dica': 'Troca esquerda e direita em torno do centro do objeto (Shift+H). Na saída de ar, a direção do jato também é espelhada.', onclick: function () { espelhar(true); } }),
+        el('button', { texto: 'Vertical', 'data-dica': 'Troca cima e baixo em torno do centro do objeto (Shift+V). Na saída de ar, a direção do jato também é espelhada.', onclick: function () { espelhar(false); } })
+      ]));
+    }
+    box.appendChild(el('div', { class: 'linha acoes' }, [
+      el('button', { texto: 'Duplicar', 'data-dica': 'Cria uma cópia ao lado (Ctrl+D). Ctrl+C copia, Ctrl+X recorta e Ctrl+V cola.', onclick: duplicar }),
+      el('button', { texto: 'Apagar', 'data-dica': 'Apaga o objeto selecionado (Delete). Ctrl+Z desfaz.', onclick: apagarSelecionado })
     ]));
+    box.appendChild(el('div', { class: 'nota', texto: 'Setas movem uma célula; Shift+setas, dez; Alt+setas, um décimo.' }));
     montarSonda();
   }
   function definirCampo(c, v, dec, unid) { if (!c) return; c._rg.value = v; if (document.activeElement !== c._num) c._num.value = +v.toFixed(dec); c._saida.textContent = fmt(v, dec) + ' ' + unid; }
@@ -1700,7 +1784,7 @@
   function carregarCenario(nome) {
     var c = Cenarios.lista[nome].criar();
     c.cfg.nxRef = c.cfg.nx; // resolução de referência (qualidade Precisa)
-    E.cfg = c.cfg; E.elementos = c.elementos; E.sel = -1; E.sondaHist = {}; E.historico = []; E.faixaOk = false; E.rodando = true; atualizarBotaoPlay();
+    E.cfg = c.cfg; E.elementos = c.elementos; E.sel = -1; E.sondaHist = {}; E.historico = []; E.refazer = []; atualizarBotoesHistorico(); E.faixaOk = false; E.rodando = true; atualizarBotaoPlay();
     if (E.campo === 'temperatura' && !E.cfg.termico) E.campo = 'velocidade';
     reconstruir(true); montarPainel(); montarPainelVisual(); montarPainelFluido();
     if (nome === 'benchmark') { E.cfg.uRefFixa = true; E.cfg.uRef = 1; montarPainelFluido(); }
@@ -1719,6 +1803,7 @@
     $('btMetaResolucao').onclick = aplicarResolucaoMeta;
     $('btReiniciar').onclick = function () { reconstruir(true); E.sondaHist = {}; };
     $('btDesfazer').onclick = desfazer;
+    $('btRefazer').onclick = refazer;
     $('btSalvar').onclick = function () { baixar('cena_simulador_ar.json', serializar(), 'application/json'); };
     $('btAbrir').onclick = function () { $('arqCena').click(); };
     $('arqCena').onchange = function () {
