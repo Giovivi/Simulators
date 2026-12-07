@@ -341,6 +341,8 @@ Pela norma SAE J1100, o espaço para a cabeça (H61) é a distância do ponto H 
 
 Os ocupantes têm proporções de um adulto de estatura média: coxa de 440 mm, canela de 450 mm, cabeça com 190 mm de diâmetro, encosto inclinado 25° (27° atrás). A almofada do banco tem a frente 10° mais alta que a parte de trás e o apoio de cabeça acompanha a inclinação do encosto. Até dezembro de 2026, o sólido dos retângulos girados era rasterizado com a rotação no sentido oposto ao do contorno desenhado na tela; nos carros, o encosto aparecia inclinado para a frente. Resultados de cenas de carro salvos antes dessa correção não são comparáveis aos atuais.
 
+Almofadas, encostos e apoios de cabeça são retângulos girados. Em toda a cena, o ângulo de um retângulo é medido no sentido anti-horário, como no painel, e a mesma convenção vale para o desenho na tela e para as células sólidas da grade de cálculo (`Cena.ocupa`).
+
 ### 6.3 Condições de cada cenário
 
 | Cenário | Saídas de ar | Temperaturas |

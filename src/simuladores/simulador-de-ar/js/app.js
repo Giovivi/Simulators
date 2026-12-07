@@ -53,12 +53,12 @@
     ['importar', 'Importar planta', 'I'], ['importarPerfil', 'Importar veículo', 'K']
   ];
   var DICAS = {
-    selecionar: 'Clique para selecionar e arraste para mover. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade; arraste os quadrados das pontas para mudar o tamanho.',
+    selecionar: 'Clique para selecionar e arraste para mover. Nas formas, os quadrados mudam o tamanho, a bolinha de cima gira e, no polígono, os vértices se arrastam. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade.',
     fonte: 'Arraste um traço onde o ar sai. A seta começa perpendicular ao traço, apontando para dentro do ambiente.',
     abertura: 'Arraste um traço por onde o ar pode sair do ambiente (pressão ambiente).',
     parede: 'Arraste para criar a parede. Shift prende o ângulo; Ctrl desliga o encaixe.',
     vao: 'Arraste sobre uma parede para abrir uma porta ou janela.',
-    circulo: 'Arraste do centro para fora.', retangulo: 'Arraste de um canto ao outro. Gire e arredonde no painel.',
+    circulo: 'Arraste do centro para fora. Depois, com Selecionar, as alças mudam o raio.', retangulo: 'Arraste de um canto ao outro. Depois, com Selecionar, use as alças para mudar o tamanho e girar.',
     poligono: 'Clique nos vértices. Feche com duplo clique, Enter ou clicando no primeiro ponto. Esc cancela.',
     pincel: 'Arraste para desenhar um obstáculo à mão livre.', sonda: 'Clique para medir velocidade, pressão e temperatura no ponto.',
     borracha: 'Clique num elemento para apagá-lo.'
@@ -555,6 +555,181 @@
         ctx.fillRect(q[0] - h, q[1] - h, 2 * h, 2 * h); ctx.strokeRect(q[0] - h, q[1] - h, 2 * h, 2 * h);
       });
     }
+    if (es && FORMAS_EDITAVEIS[es.tipo] && E.ferramenta === 'selecionar') desenharAlcasForma(es);
+  }
+
+  /* ---------------- alças das formas: círculo, retângulo, polígono e desenho livre ----------------
+   * Cada forma tem uma moldura: centro (m), meias-dimensões (m) e ângulo (graus, anti-horário, como no painel).
+   * No retângulo a moldura é a própria forma; no polígono e no desenho livre é a caixa alinhada aos eixos que
+   * contém os pontos (a forma gira, a caixa é recalculada). As alças de tamanho ficam nos cantos e no meio
+   * dos lados; arrastar uma alça mantém parado o canto ou o lado oposto. A alça de giro fica acima da moldura. */
+  var FORMAS_EDITAVEIS = { circulo: 1, retangulo: 1, poligono: 1, pincel: 1 };
+  var GIRO_PX = 26, FOLGA_PX = 8; // distância da alça de giro à moldura e folga da caixa do polígono (px sem dpr)
+  var CURSORES_TAM = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+  function moldura(e) {
+    if (e.tipo === 'circulo') return { cx: e.cx, cy: e.cy, hw: e.r, hh: e.r, rot: 0, folga: 0 };
+    if (e.tipo === 'retangulo') return { cx: e.cx, cy: e.cy, hw: e.w / 2, hh: e.h / 2, rot: e.rot || 0, folga: 0 };
+    var b = [Infinity, Infinity, -Infinity, -Infinity], r = e.raio || 0;
+    e.pts.forEach(function (p) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); });
+    return { cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, hw: (b[2] - b[0]) / 2, hh: (b[3] - b[1]) / 2, rot: 0, folga: r + FOLGA_PX * dpr / E.vista.s };
+  }
+  // coordenadas locais da moldura: u ao longo da largura, v ao longo da altura (para baixo quando o ângulo é zero)
+  function paraLocal(f, x, y) {
+    var a = f.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), lx = x - f.cx, ly = y - f.cy;
+    return [lx * c - ly * s, lx * s + ly * c];
+  }
+  function deLocal(f, u, v) {
+    var a = f.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    return [f.cx + u * c + v * s, f.cy - u * s + v * c];
+  }
+  function angDoCentro(f, x, y) { return Math.atan2(-(y - f.cy), x - f.cx) * 180 / Math.PI; } // anti-horário, como o painel
+  function alcasForma(e) {
+    var L = [], f = moldura(e), s = E.vista.s;
+    if (e.tipo === 'circulo') {
+      [[1, 0], [0, -1], [-1, 0], [0, 1]].forEach(function (d, i) { L.push({ tipo: 'raio', chave: 'r' + i, p: paraTela(e.cx + d[0] * e.r, e.cy + d[1] * e.r) }); });
+      return L;
+    }
+    if (e.tipo === 'poligono') e.pts.forEach(function (q, i) { L.push({ tipo: 'vertice', i: i, chave: 'v' + i, p: paraTela(q[0], q[1]) }); });
+    var hw = f.hw + f.folga, hh = f.hh + f.folga;
+    var topo = deLocal(f, 0, -hh), giro = deLocal(f, 0, -hh - GIRO_PX * dpr / s);
+    L.push({ tipo: 'giro', chave: 'g', p: paraTela(giro[0], giro[1]), base: paraTela(topo[0], topo[1]) });
+    var largo = 2 * hw * s > 34 * dpr, alto = 2 * hh * s > 34 * dpr; // sem espaço, só os cantos
+    for (var sy = -1; sy <= 1; sy++) for (var sx = -1; sx <= 1; sx++) {
+      if (!sx && !sy) continue;
+      if ((!sx && !largo) || (!sy && !alto)) continue;
+      if (!sx && 2 * f.hh < 1e-9) continue; if (!sy && 2 * f.hw < 1e-9) continue; // traço reto: não estica na direção sem espessura
+      var q = deLocal(f, sx * hw, sy * hh);
+      L.push({ tipo: sx && sy ? 'canto' : 'lado', sx: sx, sy: sy, chave: 't' + sx + sy, p: paraTela(q[0], q[1]) });
+    }
+    return L;
+  }
+  // alça da forma selecionada sob o ponteiro (pixels de tela); vértices têm prioridade
+  function alcaFormaEm(p) {
+    var e = E.elementos[E.sel]; if (!e || !FORMAS_EDITAVEIS[e.tipo] || E.ferramenta !== 'selecionar') return null;
+    var L = alcasForma(e), melhor = null, lim = 9 * dpr;
+    L.forEach(function (h) { var d = Math.hypot(h.p[0] - p[0], h.p[1] - p[1]) - (h.tipo === 'vertice' ? 1 * dpr : 0); if (d < lim) { lim = d; melhor = h; } });
+    return melhor;
+  }
+  // lado do polígono selecionado perto do ponto (m): índice do vértice inicial e ponto projetado
+  function ladoPoligonoEm(e, x, y) {
+    if (!e || e.tipo !== 'poligono') return null;
+    var tol = 7 * dpr / E.vista.s, melhor = null;
+    e.pts.forEach(function (a, i) {
+      var b = e.pts[(i + 1) % e.pts.length], d = Cena.distSeg(x, y, a[0], a[1], b[0], b[1]);
+      if (d.d < tol) { tol = d.d; melhor = { i: i, p: [a[0] + d.t * (b[0] - a[0]), a[1] + d.t * (b[1] - a[1])] }; }
+    });
+    return melhor;
+  }
+  function cursorAlca(h) {
+    if (h.tipo === 'vertice') return 'move';
+    if (h.tipo === 'giro') return E.arrasto ? 'grabbing' : 'grab';
+    var e = E.elementos[E.sel], c = paraTela(moldura(e).cx, moldura(e).cy);
+    var ang = Math.atan2(h.p[1] - c[1], h.p[0] - c[0]) * 180 / Math.PI;
+    return CURSORES_TAM[((Math.round(ang / 45) % 4) + 4) % 4];
+  }
+  var DICA_ALCA = {
+    canto: 'Arraste o canto para mudar largura e altura; o canto oposto fica parado. Shift mantém a proporção.',
+    lado: 'Arraste para mudar só esta dimensão; o lado oposto fica parado.',
+    giro: 'Arraste para girar a forma em torno do centro. Shift prende em 15°.',
+    raio: 'Arraste para mudar o raio; o centro fica parado.',
+    vertice: 'Arraste o vértice para mudar a forma; Shift prende o ângulo do lado. Duplo clique no vértice o apaga (mínimo de três).',
+    lado_poligono: 'Duplo clique no lado acrescenta um vértice ali.'
+  };
+  function iniciarArrastoForma(h, w) {
+    var e = E.elementos[E.sel], f = moldura(e);
+    guardarHistorico(true);
+    E.arrasto = { forma: h, orig: clonar(e), f: f, a0: angDoCentro(f, w[0], w[1]), moveu: false, mouse: w };
+    tela.style.cursor = cursorAlca(h);
+  }
+  function arrastarForma(A, w, shift) {
+    var e = E.elementos[E.sel], o = A.orig, f = A.f, h = A.forma, min = 1.5 * E.esc.dx, d;
+    A.mouse = w; A.moveu = true;
+    if (h.tipo === 'vertice') {
+      var q = limitar(w[0], w[1]), n = e.pts.length, ant = e.pts[(h.i - 1 + n) % n];
+      if (shift) q = prenderAngulo(ant[0], ant[1], q[0], q[1]);
+      e.pts[h.i] = q;
+      A.rotulo = 'x ' + textoComprimento(q[0]) + '   z ' + textoComprimento(E.cfg.altura - q[1]);
+      return;
+    }
+    if (h.tipo === 'raio') {
+      e.r = Math.max(E.esc.dx, Math.hypot(w[0] - e.cx, w[1] - e.cy));
+      A.rotulo = 'Raio ' + textoComprimento(e.r) + '   diâmetro ' + textoComprimento(2 * e.r);
+      return;
+    }
+    if (h.tipo === 'giro') {
+      d = normAng(angDoCentro(f, w[0], w[1]) - A.a0);
+      if (e.tipo === 'retangulo') {
+        var r = normAng(o.rot + d); if (shift) r = Math.round(r / 15) * 15;
+        e.rot = normAng(Math.round(r)); A.rotulo = 'Rotação ' + fmt(e.rot, 0) + '°';
+      } else {
+        if (shift) d = Math.round(d / 15) * 15;
+        var g = { cx: f.cx, cy: f.cy, rot: d }; // gira os pontos originais de d graus no sentido anti-horário
+        e.pts = o.pts.map(function (p) { var l = paraLocal({ cx: f.cx, cy: f.cy, rot: 0 }, p[0], p[1]); return deLocal(g, l[0], l[1]); });
+        A.rotulo = 'Giro ' + fmt(d, 0) + '°';
+      }
+      return;
+    }
+    // canto ou lado: âncora no lado oposto, na moldura sem folga
+    var l = paraLocal(f, w[0], w[1]), uA = -h.sx * f.hw, vA = -h.sy * f.hh, W = 2 * f.hw, H = 2 * f.hh;
+    if (h.sx) W = Math.max(min, h.sx * (l[0] - h.sx * f.folga - uA));
+    if (h.sy) H = Math.max(min, h.sy * (l[1] - h.sy * f.folga - vA));
+    if (shift && h.sx && h.sy && f.hw > 0 && f.hh > 0) { var k = Math.max(W / (2 * f.hw), H / (2 * f.hh)); W = 2 * f.hw * k; H = 2 * f.hh * k; }
+    var uc = h.sx ? uA + h.sx * W / 2 : 0, vc = h.sy ? vA + h.sy * H / 2 : 0;
+    if (e.tipo === 'retangulo') {
+      var c = deLocal(f, uc, vc); e.cx = c[0]; e.cy = c[1]; e.w = W; e.h = H;
+      e.raioCanto = Math.min(o.raioCanto || 0, W / 2, H / 2);
+    } else {
+      var fx = f.hw > 0 ? W / (2 * f.hw) : 1, fy = f.hh > 0 ? H / (2 * f.hh) : 1;
+      e.pts = o.pts.map(function (p) {
+        var pl = paraLocal(f, p[0], p[1]);
+        return deLocal(f, h.sx ? uA + (pl[0] - uA) * fx : pl[0], h.sy ? vA + (pl[1] - vA) * fy : pl[1]);
+      });
+    }
+    A.rotulo = textoComprimento(W) + ' × ' + textoComprimento(H);
+  }
+  function desenharAlcasForma(e) {
+    var L = alcasForma(e), f = moldura(e), A = E.arrasto, sobre = A && A.forma ? A.forma.chave : E.alcaSobre;
+    ctx.lineWidth = 1.2 * dpr;
+    if (e.tipo !== 'circulo') {
+      var hw = f.hw + f.folga, hh = f.hh + f.folga;
+      if (e.tipo !== 'retangulo') { // caixa do polígono ou do desenho livre
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.beginPath();
+        [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (c, i) { var q = deLocal(f, c[0] * hw, c[1] * hh), p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+        ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+    if (A && A.forma && A.forma.tipo === 'giro') { // linha do centro até o ponteiro durante o giro
+      var cc = paraTela(f.cx, f.cy), pm = paraTela(A.mouse[0], A.mouse[1]);
+      ctx.strokeStyle = 'rgba(143,211,255,0.8)'; ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.beginPath(); ctx.moveTo(cc[0], cc[1]); ctx.lineTo(pm[0], pm[1]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#8fd3ff'; ctx.beginPath(); ctx.arc(cc[0], cc[1], 3 * dpr, 0, 7); ctx.fill();
+    }
+    L.forEach(function (h) {
+      var ativo = h.chave === sobre, p = h.p;
+      ctx.strokeStyle = '#0c1017'; ctx.fillStyle = ativo ? '#8fd3ff' : '#fff'; ctx.lineWidth = 1.5 * dpr;
+      if (h.tipo === 'giro') {
+        ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.moveTo(h.base[0], h.base[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+        ctx.strokeStyle = '#0c1017'; ctx.beginPath(); ctx.arc(p[0], p[1], 6 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = '#0c1017'; ctx.lineWidth = 1.3 * dpr; ctx.beginPath(); ctx.arc(p[0], p[1], 3 * dpr, -2.6, 1.2); ctx.stroke(); // seta curva
+      } else if (h.tipo === 'vertice') {
+        ctx.fillStyle = ativo ? '#8fd3ff' : '#0c1017'; ctx.strokeStyle = '#fff';
+        ctx.beginPath(); ctx.arc(p[0], p[1], 4.5 * dpr, 0, 7); ctx.fill(); ctx.stroke();
+      } else {
+        var r = (h.tipo === 'lado' ? 4 : 5) * dpr;
+        ctx.fillRect(p[0] - r, p[1] - r, 2 * r, 2 * r); ctx.strokeRect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+      }
+    });
+    if (E.alcaLado && !A) { // ponto onde o duplo clique acrescenta um vértice
+      var pl = paraTela(E.alcaLado.p[0], E.alcaLado.p[1]);
+      ctx.strokeStyle = '#8fd3ff'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(pl[0], pl[1], 4 * dpr, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(pl[0] - 2.5 * dpr, pl[1]); ctx.lineTo(pl[0] + 2.5 * dpr, pl[1]); ctx.moveTo(pl[0], pl[1] - 2.5 * dpr); ctx.lineTo(pl[0], pl[1] + 2.5 * dpr); ctx.stroke();
+    }
+    if (A && A.forma && A.rotulo) { // medida durante o arrasto, perto do ponteiro
+      var pt = paraTela(A.mouse[0], A.mouse[1]);
+      ctx.font = '600 ' + (11.5 * dpr) + 'px sans-serif'; var lw = ctx.measureText(A.rotulo).width + 10 * dpr;
+      var lx = Math.min(pt[0] + 16 * dpr, tela.width - lw - 4 * dpr), ly = Math.max(pt[1] - 14 * dpr, 18 * dpr);
+      ctx.fillStyle = 'rgba(12,16,23,0.88)'; ctx.fillRect(lx, ly - 13 * dpr, lw, 18 * dpr);
+      ctx.fillStyle = '#8fd3ff'; ctx.fillText(A.rotulo, lx + 5 * dpr, ly);
+    }
   }
   function contorno(e, cor, lw) {
     ctx.strokeStyle = cor; ctx.lineWidth = lw * dpr; ctx.setLineDash(lw > 1.8 ? [6 * dpr, 4 * dpr] : []); ctx.beginPath();
@@ -720,7 +895,11 @@
     var alca = naTela ? alcaEm(p) : null, txt = DICAS.selecionar, cur = 'default';
     if (alca === 'seta') { cur = 'grab'; txt = 'Arraste a ponta da seta: o ângulo define para onde o ar vai e o comprimento define a velocidade. Shift prende em 15°; Ctrl muda só a direção.'; }
     else if (alca) { cur = 'move'; txt = 'Arraste a extremidade para mudar o tamanho e a inclinação do traço. Shift prende o ângulo.'; }
-    else if (naTela && acertar(w[0], w[1]) >= 0) cur = 'pointer';
+    var af = naTela && !alca ? alcaFormaEm(p) : null, lado = null;
+    if (af) { cur = cursorAlca(af); txt = DICA_ALCA[af.tipo]; }
+    else if (naTela && !alca && (lado = ladoPoligonoEm(E.elementos[E.sel], w[0], w[1]))) { cur = 'copy'; txt = DICA_ALCA.lado_poligono; }
+    else if (!alca && naTela && acertar(w[0], w[1]) >= 0) cur = 'pointer';
+    E.alcaSobre = af ? af.chave : null; E.alcaLado = lado;
     tela.style.cursor = cur;
     if (E._dica !== txt) { $('dica').textContent = txt; E._dica = txt; }
   }
@@ -733,7 +912,9 @@
     if (f === 'selecionar') {
       var alca = alcaEm(p);
       if (alca) { guardarHistorico(true); E.arrasto = alca === 'seta' ? { seta: true } : { ponta: alca }; tela.style.cursor = alca === 'seta' ? 'grabbing' : 'move'; return; }
-      var antes = E.sel; E.sel = acertar(w[0], w[1]); montarPainel();
+      var af = alcaFormaEm(p); if (af) { iniciarArrastoForma(af, w); return; }
+      var antes = E.sel; E.alcaLado = null;
+      if (!ladoPoligonoEm(E.elementos[E.sel], w[0], w[1])) { E.sel = acertar(w[0], w[1]); montarPainel(); } // clique no lado mantém a seleção (duplo clique acrescenta vértice)
       if (E.sel >= 0) { guardarHistorico(true); E.arrasto = { mover: true, x0: w[0], y0: w[1], feito: [0, 0], pts: Medidas.pontos(E.elementos[E.sel]), moveu: false, alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) }; }
       return;
     }
@@ -780,6 +961,7 @@
       E.marca = rd.ponto ? { x: rd.ponto[0], y: rd.ponto[1], tipo: rd.tipo } : null;
       atualizarPosicoes(); return;
     }
+    if (A && A.forma) { arrastarForma(A, w, ev.shiftKey); atualizarPosicoes(); return; }
     if (!A && E.ferramenta === 'selecionar') atualizarPonteiro(p, w, ev.target === tela);
     var d = E.desenho; if (!d) return;
     var q;
@@ -791,7 +973,8 @@
   });
   window.addEventListener('mouseup', function () {
     var A = E.arrasto; E.arrasto = null; E.marca = null;
-    if (A && (A.seta || A.ponta)) tela.style.cursor = 'default';
+    if (A && (A.seta || A.ponta || A.forma)) tela.style.cursor = 'default';
+    if (A && A.forma) { if (A.moveu) { reconstruir(); montarPainel(); } else E.historico.pop(); return; }
     if (A && (A.seta || A.ponta || (A.mover && A.moveu))) { reconstruir(); montarPainel(); return; }
     if (A && A.mover && !A.moveu) {
       if (A.alternar) { var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return; } // clique no item já selecionado: abre/fecha
@@ -813,7 +996,19 @@
     }
     if (e) adicionar(e);
   });
-  tela.addEventListener('dblclick', function () { if (E.poligono) fecharPoligono(); });
+  tela.addEventListener('dblclick', function (ev) {
+    if (E.poligono) { fecharPoligono(); return; }
+    var e = E.elementos[E.sel]; if (!e || e.tipo !== 'poligono' || E.ferramenta !== 'selecionar') return;
+    var p = posMouse(ev), w = paraMundo(p[0], p[1]), h = alcaFormaEm(p);
+    if (h && h.tipo === 'vertice') { // apaga o vértice, mantendo pelo menos um triângulo
+      if (e.pts.length <= 3) { avisar('O polígono precisa de pelo menos três vértices.', true); return; }
+      guardarHistorico(true); e.pts.splice(h.i, 1);
+    } else {
+      var lado = ladoPoligonoEm(e, w[0], w[1]); if (!lado) return;
+      guardarHistorico(true); e.pts.splice(lado.i + 1, 0, lado.p);
+    }
+    E.alcaLado = null; reconstruir(); montarPainel();
+  });
   function fecharPoligono() {
     var P = E.poligono; E.poligono = null;
     if (!P) return;
@@ -1046,10 +1241,10 @@
     abertura: 'Fronteira à pressão ambiente: o ar entra ou sai livremente, conforme o escoamento. As bordas do domínio são paredes; sem uma abertura, o ar não tem por onde sair.',
     parede: 'Sólido em que o ar não escorrega (condição de não deslizamento). As pontas se encaixam nas de outras paredes.',
     vao: 'Abre passagem numa parede, como uma porta ou uma janela.',
-    circulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
-    retangulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
-    poligono: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.',
-    pincel: 'Obstáculo sólido desenhado à mão livre.',
+    circulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: arraste um dos quadrados da borda para mudar o raio.',
+    retangulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: os quadrados dos cantos e dos lados mudam o tamanho (o lado oposto fica parado; Shift no canto mantém a proporção) e a bolinha de cima gira (Shift prende em 15°).',
+    poligono: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: arraste os vértices para mudar a forma; duplo clique num lado acrescenta um vértice e num vértice o apaga. Os quadrados da caixa mudam o tamanho e a bolinha de cima gira.',
+    pincel: 'Obstáculo sólido desenhado à mão livre.\nNa tela: os quadrados da caixa mudam o tamanho e a bolinha de cima gira.',
     mascara: 'Imagem convertida em sólido: os pixels escuros viram parede.',
     roda: 'Só ilustrativa: no corte central de um carro as rodas ficam fora do plano simulado, então não bloqueiam o ar.',
     sonda: 'Mede o escoamento neste ponto ao longo do tempo. Arraste para mover; o gráfico aparece na seção Sonda.'
