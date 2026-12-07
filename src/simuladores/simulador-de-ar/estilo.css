@@ -63,7 +63,12 @@ details.interno summary{color:var(--suave);font-weight:500}
 .cabecalho .alternar{padding:3px 10px;font-size:12px}
 .linha>.chips{margin:4px 0}
 .linha>.com-dica{color:var(--suave);font-size:12px}
+.linha.acoes{margin-top:8px}
+.linha.acoes>span{color:var(--suave);font-size:12px}
 summary.alerta{color:var(--laranja)}
 .grandezas .extra:empty{display:none}
 .grandezas .extra .nota{display:block;margin:4px 0 0}
 .nome-camada{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;margin-right:6px}
+/* par de coordenadas x e z no grupo Posição */
+.campo.xz .valor input[type=number]{width:66px}
+.campo.xz .eixo{color:var(--suave);font-size:11.5px;font-style:italic;margin-left:2px}
