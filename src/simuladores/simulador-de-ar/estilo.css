@@ -63,6 +63,8 @@ details.interno summary{color:var(--suave);font-weight:500}
 .cabecalho .alternar{padding:3px 10px;font-size:12px}
 .linha>.chips{margin:4px 0}
 .linha>.com-dica{color:var(--suave);font-size:12px}
+.linha.acoes{margin-top:8px}
+.linha.acoes>span{color:var(--suave);font-size:12px}
 summary.alerta{color:var(--laranja)}
 .grandezas .extra:empty{display:none}
 .grandezas .extra .nota{display:block;margin:4px 0 0}
