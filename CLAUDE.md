@@ -27,7 +27,7 @@ Cada simulador tem:
 - Sem dependências externas nem acesso à internet dentro dos simuladores.
 - Não use `window.prompt`, `alert`, `confirm` nem links de download direto: a janela do Tauri não os oferece de forma confiável. Use `Plataforma.salvar(nome, conteudo, tipo)` e `Plataforma.pedirNumero(texto, padrao)`.
 - A política de segurança de conteúdo (CSP) em `src-tauri/tauri.conf.json` só permite scripts de arquivos locais: nada de `<script>` embutido nem `onclick="..."` no HTML.
-- Os arquivos do núcleo que a validação importa (no simulador de ar: `lbm.js`, `cena.js`, `cenarios.js`, `motor.js`) precisam funcionar tanto na página (variável global) quanto no Node.js (`if (typeof module !== 'undefined') module.exports = ...`). Não use APIs do navegador neles.
+- Os arquivos do núcleo que a validação importa (no simulador de ar: `lbm.js`, `cena.js`, `cenarios.js`, `motor.js`, `vetorial.js`) precisam funcionar tanto na página (variável global) quanto no Node.js (`if (typeof module !== 'undefined') module.exports = ...`). Não use APIs do navegador neles.
 - Código, comentários, interface e documentação em português do Brasil.
 - Textos claros e diretos, sem emojis.
 - Explicações físicas e numéricas devem ser conceitualmente corretas e citar referências bibliográficas. Ao mudar o modelo, o método ou as condições de contorno, atualize o `LEIAME.md` na mesma mudança.
@@ -39,7 +39,7 @@ Cada simulador tem:
 - `npm run dev`: abre o aplicativo em modo de desenvolvimento.
 - `npm run build`: gera o instalador em `src-tauri/target/release/bundle/`.
 - `npm run validar`: roda a validação do simulador de ar: escoamento, cavidade aquecida e a conferência de que o motor separado dá o mesmo resultado que o cálculo direto (cerca de 3 minutos).
-- `npm run validar:ci`: só a cavidade aquecida em grades menores (cerca de 1,5 minuto); roda no CI em cada PR.
+- `npm run validar:ci`: a leitura de plantas DXF (`validar:dxf`, menos de 1 segundo), a análise da grade (`validacao/resolucao.js`, poucos segundos) e a cavidade aquecida em grades menores (cerca de 1,5 minuto); roda no CI em cada PR.
 - `npm run validar:termica`: cavidade aquecida de Ra = 1e3 a 1e6 nas grades do `LEIAME.md` (demorado).
 
 Requisitos para compilar: Node.js, Rust e as dependências de sistema do Tauri (https://v2.tauri.app/start/prerequisites/).

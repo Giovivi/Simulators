@@ -8,6 +8,7 @@ Com ele dá para:
 - desenhar aberturas por onde o ar sai, paredes, vãos de porta e janela, círculos, retângulos giráveis e arredondados, polígonos e formas à mão livre;
 - abrir e fechar portas, janelas e saídas de ar;
 - ajustar a largura e a altura do domínio em metros, mantendo os objetos ou escalando a cena inteira, com réguas em metros nas bordas da visualização e a posição do cursor;
+- importar a planta feita no AutoCAD (arquivo DXF) ou num programa de desenho vetorial (SVG), em escala real, escolhendo quais camadas viram paredes;
 - desenhar com medidas em metros (comprimento e ângulo do traço, raio, largura e altura) e encaixe na grade da régua e em pontas, cantos e arestas de outros objetos, e digitar a posição de cada objeto;
 - importar a imagem de uma planta, que fica de fundo com o mapa de cores por cima;
 - importar a silhueta de um veículo e medir os coeficientes de arrasto e de sustentação em túnel de vento;
@@ -28,6 +29,8 @@ Com ele dá para:
 | `js/carros.js` | habitáculos de carros reais em corte (geometria a partir das medidas publicadas) |
 | `js/visual.js` | campos derivados, mapas de cor, linhas de corrente e partículas |
 | `js/dominio.js` | mudança de tamanho do domínio e réguas em metros |
+| `js/vetorial.js` | leitura de plantas DXF e montagem da planta vetorial (seção 2.10) |
+| `js/svg.js` | leitura de plantas SVG pelo próprio navegador (seção 2.10) |
 | `js/medidas.js` | pontos notáveis dos objetos, encaixe na grade e em objetos, textos de medida |
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
@@ -35,6 +38,9 @@ Com ele dá para:
 | `validacao/benchmark.js` | validação do escoamento (Schäfer e Turek, 1996), roda com Node.js |
 | `validacao/cavidade-termica.js` | validação da temperatura e do empuxo (de Vahl Davis, 1983), roda com Node.js e no CI |
 | `validacao/motor.js` | confere que o motor separado dá o mesmo resultado, bit a bit, que o cálculo direto |
+| `validacao/dxf.js` | confere a leitura de DXF (unidades, camadas, blocos, arcos) e a conversão em sólidos; roda no CI |
+| `exemplos/planta-exemplo.dxf` | planta pequena em DXF para testar a importação (gerada por `validacao/dxf.js`) |
+| `validacao/resolucao.js` | confere a análise do que a grade enxerga (seção 2.9) em casos com resposta conhecida |
 
 ## 1. Modelo físico
 
@@ -201,10 +207,51 @@ Os números dependem do computador; a tendência $N_x^3$ não.
 
 1. *Resolução.* É a alavanca maior: metade das células na largura dá cerca de 8 vezes mais velocidade. Quando a meta não é alcançada, um aviso propõe $N_x' = N_x\,[C/(1{,}15\,m)]^{1/3}$ (com 15 % de folga para o custo fixo de cada lote, arredondado para baixo a múltiplo de 8, mínimo de 48), em que $C$ é a capacidade medida e $m$ a meta, e diz o que se perde. A troca nunca é automática e reinicia o ar. O custo físico: detalhes menores que cerca de $2\Delta x'$ deixam de ser resolvidos (frestas, saídas de ar estreitas; o aviso conta as saídas que ficariam com menos de 4 células), e, com $\tau$ no mínimo, a viscosidade efetiva $\nu_{ef} = c_s^2(\tau_{min}-\tfrac12)\,\Delta x\,U_{max}/u_{rede}$ cresce proporcionalmente a $\Delta x$, de modo que o $Re_{sim}$ cai na mesma proporção (seção 3).
 
-   O seletor **Qualidade**, ao lado de Velocidade, aplica a mesma alavanca de forma direta: *Precisa* usa a resolução de referência da cena ($N_{x,ref}$, a do cenário ou da cena aberta), *Equilibrada* usa $\tfrac34 N_{x,ref}$ (custo $(3/4)^3 \approx 0{,}42$, cerca de 2,4 vezes mais rápida) e *Rápida* usa $\tfrac12 N_{x,ref}$ (custo $1/8$), arredondadas a múltiplos de 8. As perdas são as mesmas descritas acima; ao trocar, um aviso diz o novo $\Delta x$ e quantas saídas de ar ficaram com menos de 4 células. Escolher a resolução à mão no painel Tamanho do domínio e escala aparece como *Personalizada*. Em cenas com passagens de ar estreitas, a grade grossa pode deixar uma passagem com uma ou duas células; o ar acelera ali até o limite do método e o cálculo fica instável. Nos testes (12 000 passos por cena), isso aconteceu com *Rápida* nos carros Golf e Compass, em que o espaço à frente da saída do painel fica com uma célula; todas as outras combinações de cenário e qualidade ficaram estáveis. Quando a simulação fica instável com qualidade reduzida, ela volta sozinha para a qualidade seguinte, mais fina, e avisa, antes de qualquer ajuste de viscosidade ou de LES.
+   O seletor **Qualidade**, ao lado de Velocidade, aplica a mesma alavanca de forma direta: *Precisa* usa a resolução de referência da cena ($N_{x,ref}$, a do cenário ou da cena aberta), *Equilibrada* usa $\tfrac34 N_{x,ref}$ (custo $(3/4)^3 \approx 0{,}42$, cerca de 2,4 vezes mais rápida) e *Rápida* usa $\tfrac12 N_{x,ref}$ (custo $1/8$), arredondadas a múltiplos de 8. As perdas são as mesmas descritas acima; ao trocar, um aviso diz o novo $\Delta x$ e quantas saídas de ar ficaram com menos de 4 células. Escolher a resolução à mão no painel Tamanho do domínio e escala aparece como *Personalizada*. Em cenas com passagens de ar estreitas, a grade grossa pode deixar uma passagem com uma ou duas células; o ar acelera ali até o limite do método e o cálculo fica instável. Nos testes (12 000 passos por cena), isso aconteceu com *Rápida* nos carros Golf e Compass, em que o espaço à frente da saída do painel fica com uma célula; todas as outras combinações de cenário e qualidade ficaram estáveis. Quando a simulação fica instável com qualidade reduzida, ela volta sozinha para a qualidade seguinte, mais fina, e avisa, antes de qualquer ajuste de viscosidade ou de LES. A análise da seção 2.9 marca essa passagem antes de rodar: no Golf com *Rápida*, a região à frente da saída do painel aparece como fresta com menos de 3 células.
 2. *Mach de rede.* $\Delta t$ é proporcional a $u_{rede}$ (0,08, Mach de rede 0,14). Subir para cerca de 0,15 (Mach 0,26) quase dobraria a velocidade, mas o erro de compressibilidade, de ordem $Ma^2$, ficaria cerca de 3,5 vezes maior, e o controle automático do passo de tempo (que age a 0,17) passaria a intervir o tempo todo. O ganho é pequeno diante da resolução e mudaria os resultados de validação da seção 4, então não foi adotado.
 3. *Escalas de tempo separadas.* O resfriamento de um cômodo é governado pela renovação do ar, com escala $V/Q$ (área do corte dividida pela vazão por metro das saídas; na sala, cerca de 14 m² / 0,42 m²/s ≈ 33 s), e leva alguns desses tempos, enquanto o escoamento evolui na escala $L/U$ de cerca de 1 s. Técnicas que exploram essa separação, como congelar o campo de velocidade e avançar só a temperatura com passos maiores, só valem quando o escoamento não depende da temperatura. Aqui o jato frio afunda por empuxo (número de Richardson no painel Grandezas da ordem de 0,1 a 1), então temperatura e escoamento estão acoplados e essa aproximação mudaria o resultado; não foi usada. Métodos feitos para simular ar em edifícios mais rápido que o tempo real, como o *Fast Fluid Dynamics* (Zuo e Chen, 2009), usam esquemas semi-lagrangianos implícitos com passos grandes, ao custo de difusão numérica maior; seriam outro núcleo numérico, não uma opção deste.
 4. *Paralelismo.* Dividir a grade entre vários Workers (seção 2.7) acelera em proporção ao número de núcleos sem mudar a física. É o próximo passo previsto.
+
+### 2.9 O que a grade enxerga
+
+O cálculo não vê a geometria desenhada, e sim a grade: uma célula é sólida quando o seu centro fica dentro de um sólido (seção 2.5). Cada superfície pode, então, ficar deslocada de até $\Delta x/2$, e uma dimensão desenhada $D$ (a largura de um objeto ou de uma fresta, que tem duas superfícies) é representada com erro de até $\Delta x$. Os contornos curvos de Bouzidi corrigem a posição da superfície ao longo de cada link, mas só onde há nós de fluido suficientes para interpolar: com $q < \tfrac12$ eles precisam da segunda célula de fluido $\mathbf x_f + \mathbf e_k$, que não existe numa fresta de uma célula (seção 2.5). O simulador procura, depois de cada mudança na geometria ou na resolução, os detalhes que a grade não representa:
+
+| Detalhe | Critério | Por que importa |
+|---|---|---|
+| Objeto que sumiu | nenhum centro de célula cai dentro dele | para o cálculo, o objeto não existe |
+| Objeto pequeno | maior extensão, em $x$ ou em $y$, menor que 3 células | o erro de até $\Delta x$ passa de 1/3 da dimensão, e a forma (cantos, curvatura) vira um bloco de 1 ou 2 células |
+| Objeto partido | as células ocupadas formam mais de um pedaço, ligados também pela diagonal, embora a forma desenhada seja contínua | ligações mais finas que uma célula somem |
+| Fresta estreita | região de ar em que não cabe um bloco de 3 × 3 células de ar e que liga pelo menos duas bocas | menos de três nós de fluido de través; o erro de largura passa de 1/3, e a vazão, que num canal estreito em regime viscoso cresce com o cubo da largura ($q = w^3\Delta p/(12\mu L)$; White, 2011, cap. 6), fica muito incerta; o ar também acelera ali, o que eleva o Mach de rede |
+| Fresta fechada | o desenho deixa ar em algum de nove pontos do segmento entre os centros de duas células vizinhas, mas as duas são sólidas, e essa passagem ligaria duas bocas | a passagem desaparece para o cálculo |
+| Passagem diagonal | duas células de ar ligadas por uma direção diagonal do D2Q9 cujas duas vizinhas ortogonais são sólidas | na propagação, a população diagonal vai direto de uma célula à outra, e o bounce-back só age em links que terminam em célula sólida (Krüger et al., 2017, cap. 5); o sólido deixa o ar passar nesse ponto |
+
+*Bocas* são as regiões de ar mais largas, as saídas de ar e as aberturas encostadas na região. Exigir duas bocas separadas deixa de fora os bolsões sem saída, como um entalhe numa parede ou a cunha entre um círculo e o chão em que ele encosta, onde quase não passa ar. Pedaços do mesmo tipo a até 2 células um do outro contam como uma fresta só, porque uma fenda longa entre dois objetos costuma aparecer em trechos. A largura mínima de 3 células é o limite para que o detalhe exista na grade com erro menor que 1/3; não é um critério de precisão. Para forças com erro de poucos por cento, o cilindro da seção 4.1 precisou de 20 células no diâmetro.
+
+O bloco de 3 × 3 células (uma abertura morfológica do ar por esse bloco) mede a largura nas quatro direções da rede ao mesmo tempo. Num canal alinhado com a grade, frestas de 1 e 2 células são marcadas e as de 3 não. Inclinadas a 45 graus, são marcadas até cerca de 2,5 células de largura desenhada, e às vezes até 3, conforme a posição em relação à grade; com 3,5 células, não são.
+
+**Na tela.** Quando há algum desses detalhes, um aviso diz quantos são e qual é o $\Delta x$, e eles ficam marcados sobre o mapa: frestas estreitas em laranja, frestas fechadas e passagens diagonais em rosa, objetos com um círculo tracejado e o nome do problema. O botão Ignorar esconde o aviso e as marcas até a geometria ou a resolução mudar. A opção **Células da grade**, na seção Visualização, mostra as células como o cálculo as vê (sólido em cinza claro, saídas de ar em verde, aberturas em laranja), sem suavização, com as linhas da grade quando a aproximação permite e, em azul, a forma desenhada; nos traços (parede e desenho livre), a faixa azul tem a espessura que o cálculo usa. No painel de um objeto selecionado aparecem quantas células ele ocupa e a maior extensão em células. O painel Grandezas conta os detalhes na linha "Detalhes abaixo da resolução".
+
+A análise usa a ocupação de cada sólido sem os cortes de vãos e sem a sobreposição de outros elementos (uma parede com porta não conta como partida), e a grade final para as frestas e passagens diagonais. Ela roda na interface, sobre a grade rasterizada, e leva de alguns milissegundos a cerca de 0,1 s nos carros.
+
+### 2.10 Plantas vetoriais (DXF e SVG)
+
+Uma planta feita no AutoCAD entra pelo formato DXF, que é texto aberto e documentado (Autodesk, 2012). O DWG, formato nativo, é fechado e não é lido: no AutoCAD, use *Salvar como* (ou o comando DXFOUT) e escolha DXF; qualquer versão serve, desde que em ASCII. SVG, exportado por Inkscape, Illustrator e por muitos programas de CAD, também é aceito.
+
+**O que é lido.** Do DXF, as entidades planas LINE, LWPOLYLINE e POLYLINE (com trechos em arco, dados pelo bojo $b = \tan(\theta/4)$, em que $\theta$ é o ângulo incluído do arco), ARC, CIRCLE, ELLIPSE e SPLINE (B-spline racional avaliada pelo algoritmo de de Boor; Piegl e Tiller, 1997, cap. 2 e 4), e as inserções de bloco (INSERT), com ponto-base, escala, rotação, espelhamento, matriz de cópias e blocos dentro de blocos. Objetos de um bloco desenhados na camada 0 passam para a camada da inserção, como no AutoCAD. Só o espaço do modelo é usado; as folhas de impressão (espaço do papel) ficam de fora. Textos, cotas, hachuras, imagens e as demais entidades não viram geometria; o aviso da importação diz quantas foram deixadas de lado. Arcos e círculos viram trechos retos de no máximo 10°, o que afasta a corda do arco em no máximo $r(1-\cos 5°) \approx 0{,}004\,r$; numa porta de 0,9 m, 3,4 mm, muito abaixo do tamanho de uma célula. Do SVG, caminhos e formas básicas são medidos pelo próprio navegador (`getTotalLength` e `getPointAtLength`; W3C, 2011), com as transformações dos grupos.
+
+**Escala.** O cabeçalho do DXF guarda a unidade do desenho na variável `$INSUNITS` (4 = milímetro, 5 = centímetro, 6 = metro, 1 = polegada, entre outras), e a planta entra em metros por ela. Quando o arquivo não informa (valor 0, comum em desenhos antigos), a unidade é estimada pelo tamanho: acima de 2000 unidades, milímetros; acima de 200, centímetros; senão, metros, porque uma planta de edificação tem de alguns metros a algumas centenas de metros. O painel mostra a unidade como estimada e permite trocá-la; trocar a unidade ou a largura real escala a cena inteira, como em *Domínio > Escalar a cena*. No SVG, a escala sai da largura com unidade física (mm, cm, in) e do `viewBox`; sem isso, vale o px de 1/96 polegada do CSS e a largura real deve ser acertada à mão.
+
+**Camadas.** Cada camada (layer) tem um de três modos:
+
+- *Linhas*: cada linha vira um sólido de espessura $e$ (escolhida no painel; começa em 15 cm, a espessura de uma parede comum, para que as duas faces de uma parede assim formem um sólido só), isto é, as células cujo centro fica a menos de $\max(e/2;\ 0{,}75\,\Delta x)$ de algum segmento. O mínimo de 1,5 célula é o mesmo da parede desenhada à mão e impede que o ar atravesse um traço diagonal pelas diagonais da rede D2Q9. Uma parede desenhada com as duas faces fica sólida entre elas quando a espessura do traço cobre a distância entre as faces; senão, sobra entre as faces ar parado, sem ligação com o resto, que não muda o escoamento.
+- *Preencher*: como *Linhas*, e o interior das formas fechadas (polilinhas fechadas, círculos, elipses) também fica sólido, pela regra par-ímpar: um ponto está dentro se uma semirreta que sai dele cruza as bordas um número ímpar de vezes (Haines, 1994). Assim, uma forma dentro de outra volta a ser vazia, como no estilo *Normal* de detecção de ilhas da hachura do AutoCAD. Serve para pilares e paredes desenhadas como contornos fechados. Uma sala desenhada como contorno fechado na camada das paredes fica cheia nesse modo; nesse caso use *Linhas*.
+- *Ignorar*: a camada aparece em cinza, só como referência, sem efeito no ar.
+
+As camadas começam em *Linhas*, exceto as desligadas ou congeladas no arquivo e as que pelo nome parecem anotação, mobiliário ou esquadria (cota, texto, hachura, mobiliário, porta, janela, louças, elétrica, hidráulica, eixos e semelhantes, em português e inglês), que começam em *Ignorar*. Portas e janelas ficam de fora de propósito: a folha e o arco de abertura de uma porta fechariam a passagem que ela representa. Para simular a porta fechada, mude a camada para *Linhas* ou desenhe uma parede no vão. A caixa da planta, que define o domínio (com uma margem de ar de 15 % do maior lado, no mínimo 1 m), considera só as camadas que entram, para que um carimbo ou uma cota longe do desenho não aumentem o domínio.
+
+**Conversão em células.** O teste de ocupação usa um índice em grade uniforme sobre os segmentos (cada balde guarda os segmentos que passam a menos de $e/2$ dele), de modo que plantas com dezenas de milhares de segmentos são rasterizadas em frações de segundo. A posição da parede nos links (contornos curvos, seção 2.5) usa o mesmo teste.
+
+**Conferência.** `validacao/dxf.js` monta um DXF com paredes de duas faces, porta, pilar com canto em arco de polilinha, blocos inseridos com rotação, escala e espelhamento, cotas, texto e uma camada desligada, e confere a unidade, as camadas, a herança da camada 0, a geometria dos blocos (erro de $10^{-12}$ mm), o raio do arco de polilinha, os modos padrão e, na grade do LBM, que o ar da sala chega ao exterior pela porta só quando a camada das portas é ignorada. Roda com `npm run validar:dxf` e no CI.
 
 ## 3. Unidades e escalas
 
@@ -300,11 +347,22 @@ A separação entre interface e cálculo (seção 2.7) é conferida por um teste
 node src/simuladores/simulador-de-ar/validacao/motor.js
 ```
 
+### 4.3 Análise da grade
+
+A análise da seção 2.9 é conferida em casos com resposta conhecida, numa grade de 1 cm: círculo menor que uma célula (some), círculo de 1,6 cm (pequeno), dois quadrados ligados por uma barra de 0,4 cm (partido), frestas entre blocos de 1, 2, 3 e 4 cm alinhadas com a grade (marcadas só as de 1 e 2), frestas a 45 graus de 2 e 4,5 cm em oito posições em relação à grade (marcada em todas e em nenhuma, respectivamente), fresta de 0,4 cm (fechada), blocos sobrepostos e círculo encostado no fundo (sem aviso), círculo a 3 mm do fundo (passagem fechada), entalhe sem saída (sem aviso), fresta entre bloco e borda (marcada), quadrados que se tocam pelo canto (passagem diagonal) e parede fina inclinada (sem passagem, pela espessura mínima de 1,5 célula). Também lista o que a análise encontra em cada cenário e qualidade. Roda no CI:
+
+```
+node src/simuladores/simulador-de-ar/validacao/resolucao.js
+```
+
+Ela mostrou que, no cenário da sala, o pé da mesa ficava 2 cm abaixo do tampo, deixando uma fresta de uma célula entre os dois; o pé foi estendido até o tampo.
+
 ## 5. Limitações
 
 1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte de um carro ignora o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
 2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
-3. **Geometria.** A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas detalhes menores que cerca de duas células continuam mal resolvidos. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
+3. **Geometria.** Plantas DXF entram como linhas com espessura escolhida, não como paredes com a espessura de projeto; polilinhas com largura própria (código 43) e hachuras não viram sólido; elementos `<use>` e textos do SVG são ignorados; referências externas (xrefs) do DXF não são carregadas. A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas detalhes menores que cerca de duas células continuam mal resolvidos. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
+3. **Geometria.** A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas objetos e frestas com menos de 3 células não são representados (seção 2.9, que os marca na tela). Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
 5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
 6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
@@ -370,6 +428,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 ## 7. Referências
 
 - Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
+- Autodesk (2012). *AutoCAD 2012 DXF Reference*. San Rafael: Autodesk. Seções HEADER (variável $INSUNITS), TABLES (LAYER), BLOCKS e ENTITIES.
 - Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - de Vahl Davis, G. (1983). Natural convection of air in a square cavity: a bench mark numerical solution. *International Journal for Numerical Methods in Fluids*, 3(3), 249-264.
@@ -377,6 +436,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
 - Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
+- Haines, E. (1994). Point in polygon strategies. In: Heckbert, P. (ed.), *Graphics Gems IV*. Academic Press, 24-46.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
 - iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
@@ -386,6 +446,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
+- Piegl, L.; Tiller, W. (1997). *The NURBS Book*. 2. ed. Springer.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
 - SAE International (2009). *J1100: Motor Vehicle Dimensions*. Warrendale: SAE.
 - Schäfer, M.; Turek, S. (1996). Benchmark computations of laminar flow around a cylinder. In: Hirschel, E. H. (ed.), *Flow Simulation with High-Performance Computers II*, Notes on Numerical Fluid Mechanics 52, Vieweg, 547-566.
@@ -400,4 +461,5 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Williamson, C. H. K. (1996). Vortex dynamics in the cylinder wake. *Annual Review of Fluid Mechanics*, 28, 477-539.
 - Ziegler, D. P. (1993). Boundary conditions for lattice Boltzmann simulations. *Journal of Statistical Physics*, 71, 1171-1177.
 - Zuo, W.; Chen, Q. (2009). Real-time or faster-than-real-time simulation of airflow in buildings. *Indoor Air*, 19(1), 33-44.
+- W3C (2011). *Scalable Vector Graphics (SVG) 1.1 (Second Edition)*. Recomendação W3C. Interface SVGPathElement (getTotalLength, getPointAtLength).
 - WMO (2018). *Guide to Instruments and Methods of Observation* (WMO-No. 8), vol. I, cap. 5 (medição do vento), equivalências da escala de Beaufort. Organização Meteorológica Mundial.

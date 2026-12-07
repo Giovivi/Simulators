@@ -18,8 +18,18 @@ var Medidas = (function () {
       case 'pincel': return e.pts.length ? [e.pts[0].slice(), e.pts[e.pts.length - 1].slice()] : [];
       case 'mascara': var W = e.mw * e.esc, H = e.mh * e.esc; return [[e.x0, e.y0], [e.x0 + W, e.y0], [e.x0 + W, e.y0 + H], [e.x0, e.y0 + H]];
       case 'sonda': return [[e.x, e.y]];
+      case 'vetorial': return pontosVetorial(e);
     }
     return [];
+  }
+  /* Planta vetorial: pontas das linhas das camadas ativas, em metros (no máximo 20 000, para o encaixe seguir rápido). */
+  function pontosVetorial(e) {
+    var r = [];
+    e.camadas.forEach(function (c) {
+      if (c.modo === 'ignorar') return;
+      c.tracos.concat(c.aneis).forEach(function (q) { for (var k = 0; k < q.length && r.length < 20000; k += 2) r.push([e.x0 + q[k] * e.esc, e.y0 + q[k + 1] * e.esc]); });
+    });
+    return r;
   }
   // cantos do retângulo girado (rot em graus, anti-horário na tela, com y para baixo)
   function cantosRetangulo(e) {
@@ -36,6 +46,13 @@ var Medidas = (function () {
       case 'retangulo': case 'mascara': case 'poligono':
         p = e.tipo === 'retangulo' ? cantosRetangulo(e) : e.tipo === 'mascara' ? pontos(e) : e.pts;
         for (i = 0; i < p.length; i++) { var q = p[(i + 1) % p.length]; r.push([p[i][0], p[i][1], q[0], q[1]]); }
+        return r;
+      case 'vetorial': // segmentos das camadas ativas, em metros
+        e.camadas.forEach(function (c) {
+          if (c.modo === 'ignorar') return;
+          c.tracos.forEach(function (q) { for (var k = 0; k + 3 < q.length && r.length < 20000; k += 2) r.push([e.x0 + q[k] * e.esc, e.y0 + q[k + 1] * e.esc, e.x0 + q[k + 2] * e.esc, e.y0 + q[k + 3] * e.esc]); });
+          c.aneis.forEach(function (q) { for (var k = 0; k < q.length && r.length < 20000; k += 2) { var m = (k + 2) % q.length; r.push([e.x0 + q[k] * e.esc, e.y0 + q[k + 1] * e.esc, e.x0 + q[m] * e.esc, e.y0 + q[m + 1] * e.esc]); } });
+        });
         return r;
       case 'pincel':
         for (i = 0; i + 1 < e.pts.length; i++) r.push([e.pts[i][0], e.pts[i][1], e.pts[i + 1][0], e.pts[i + 1][1]]);
