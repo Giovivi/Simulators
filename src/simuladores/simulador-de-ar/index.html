@@ -30,7 +30,7 @@
     <button id="btAjuda" data-dica="Como usar o simulador.">Ajuda</button>
   </div>
   <input type="file" id="arqCena" accept=".json,application/json" hidden>
-  <input type="file" id="arqPlanta" accept="image/*" hidden>
+  <input type="file" id="arqPlanta" accept="image/*,.dxf,.svg,.dwg" hidden>
 </header>
 
 <main>
@@ -62,7 +62,7 @@
     <p><b>Abertura</b>: traço por onde o ar pode sair do ambiente (pressão ambiente). As bordas do domínio são paredes: sem abertura, o ar não tem por onde sair.</p>
     <p><b>Obstáculos</b>: parede (com encaixe nas pontas), vão de porta ou janela (abre passagem numa parede), círculo, retângulo (gira e arredonda), polígono (clique nos vértices e feche com duplo clique ou Enter) e desenho livre. Qualquer obstáculo pode ter temperatura fixa (aquecido ou resfriado).</p>
     <p><b>Ambiente</b>: defina a temperatura em que o ar da sala começa, antes de ligar as saídas de ar. Uma saída de ar ou um obstáculo com temperatura própria (por exemplo, o ar-condicionado a 17 °C) aquece ou resfria o ar a partir daí. A densidade e a viscosidade do ar acompanham essa temperatura.</p>
-    <p><b>Planta</b>: em Importar planta, escolha uma imagem; ela fica de fundo e os traços escuros e grossos viram paredes. Informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
+    <p><b>Planta</b>: em Importar planta, escolha um arquivo DXF (do AutoCAD), SVG ou uma imagem. O DXF entra em escala real, pela unidade gravada no arquivo; no painel, escolha para cada camada (layer) se ela vira parede (Linhas), se as formas fechadas ficam cheias (Preencher) ou se fica só como referência (Ignorar), e a espessura das linhas. Cotas, textos, hachuras, móveis, portas e janelas começam ignorados. Arquivos DWG não são lidos: no AutoCAD, use Salvar como e escolha DXF. Numa imagem, os traços escuros e grossos viram paredes; informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
     <p><b>Veículo</b>: em Importar veículo, escolha uma silhueta escura sobre fundo claro e informe o comprimento. O túnel de vento calcula C<sub>D</sub> e C<sub>L</sub> (corte 2D). Use Guardar para comparar e Ver comparação para pôr resultados lado a lado.</p>
     <p><b>Tamanho e escala</b>: na seção Domínio, informe a largura e a altura em metros. Escolha se os objetos mantêm o tamanho (ficam presos ao chão e à parede da esquerda) ou se a cena inteira é escalada junto. As réguas em cima e à esquerda mostram as distâncias em metros; a altura z é medida a partir da borda de baixo. A posição do cursor aparece no canto inferior direito.</p>
     <p><b>Cronômetro</b>: no canto superior direito da simulação aparece o tempo físico simulado (minutos:segundos,centésimos). Abaixo dele, quantos segundos simulados passam a cada segundo real; o cálculo costuma ser mais lento que o tempo real. Ele volta a zero ao reiniciar o ar ou trocar de cenário.</p>
@@ -94,6 +94,8 @@
 <script src="js/cenarios.js"></script>
 <script src="js/visual.js"></script>
 <script src="js/dominio.js"></script>
+<script src="js/vetorial.js"></script>
+<script src="js/svg.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

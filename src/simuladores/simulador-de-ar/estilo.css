@@ -66,3 +66,4 @@ details.interno summary{color:var(--suave);font-weight:500}
 summary.alerta{color:var(--laranja)}
 .grandezas .extra:empty{display:none}
 .grandezas .extra .nota{display:block;margin:4px 0 0}
+.nome-camada{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;margin-right:6px}
