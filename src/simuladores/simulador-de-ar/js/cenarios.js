@@ -66,7 +66,7 @@ var Cenarios = (function () {
             fonte(0.38, 0.47, 0.25, 0.52, 3, -20, { temp: 17, espalhamento: 8, nome: 'aleta do split' }),
             { tipo: 'retangulo', cx: 4.2, cy: 2.55, w: 0.8, h: 0.3, rot: 0, raioCanto: 0.05, temp: 60, nome: 'aquecedor/equipamento' },
             { tipo: 'retangulo', cx: 2.4, cy: 2.35, w: 1.4, h: 0.06, rot: 0, raioCanto: 0.02, nome: 'mesa' },
-            { tipo: 'retangulo', cx: 2.4, cy: 2.6, w: 0.08, h: 0.4, rot: 0, nome: 'pé da mesa' },
+            { tipo: 'retangulo', cx: 2.4, cy: 2.59, w: 0.08, h: 0.42, rot: 0, nome: 'pé da mesa' },
             abertura(4.99, 0.7, 4.99, 1.5)
           ] };
       }

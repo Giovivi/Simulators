@@ -39,7 +39,7 @@ Cada simulador tem:
 - `npm run dev`: abre o aplicativo em modo de desenvolvimento.
 - `npm run build`: gera o instalador em `src-tauri/target/release/bundle/`.
 - `npm run validar`: roda a validação do simulador de ar: escoamento, cavidade aquecida e a conferência de que o motor separado dá o mesmo resultado que o cálculo direto (cerca de 3 minutos).
-- `npm run validar:ci`: a leitura de plantas DXF (`validar:dxf`, menos de 1 segundo) e a cavidade aquecida em grades menores (cerca de 1,5 minuto); roda no CI em cada PR.
+- `npm run validar:ci`: a leitura de plantas DXF (`validar:dxf`, menos de 1 segundo), a análise da grade (`validacao/resolucao.js`, poucos segundos) e a cavidade aquecida em grades menores (cerca de 1,5 minuto); roda no CI em cada PR.
 - `npm run validar:termica`: cavidade aquecida de Ra = 1e3 a 1e6 nas grades do `LEIAME.md` (demorado).
 
 Requisitos para compilar: Node.js, Rust e as dependências de sistema do Tauri (https://v2.tauri.app/start/prerequisites/).
