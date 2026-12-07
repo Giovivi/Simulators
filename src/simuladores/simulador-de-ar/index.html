@@ -39,6 +39,7 @@
     <canvas id="tela"></canvas>
     <div id="aviso" class="aviso" hidden></div>
     <div id="avisoCorte" class="aviso corte" hidden></div>
+    <div id="avisoResolucao" class="aviso resolucao" hidden><span id="avisoResolucaoTexto"></span> <button id="btResolucaoCelulas" data-dica="Mostra as células como o cálculo as vê, com a forma desenhada por cima.">Ver células</button> <button id="btResolucaoOcultar" data-dica="Esconde o aviso e as marcas até a geometria ou a resolução mudar.">Ignorar</button></div>
     <div id="avisoMeta" class="aviso meta" hidden><span id="avisoMetaTexto"></span> <button id="btMetaResolucao" hidden></button> <button id="btMetaManter">Manter assim</button></div>
     <div id="barraCores"><span id="cbMin"></span><canvas id="cbCanvas" width="256" height="10"></canvas><span id="cbMax"></span><span id="cbNome"></span></div>
     <div id="dica"></div>
@@ -68,6 +69,7 @@
     <p><b>Cronômetro</b>: no canto superior direito da simulação aparece o tempo físico simulado (minutos:segundos,centésimos). Abaixo dele, quantos segundos simulados passam a cada segundo real; o cálculo costuma ser mais lento que o tempo real. Ele volta a zero ao reiniciar o ar ou trocar de cenário.</p>
     <p><b>Velocidade</b>: no seletor ao lado de Pausar, escolha Tempo real (1×), 2×, 10× ou 60× para que cada segundo real corresponda a esse número de segundos simulados, ou Máxima para calcular o mais rápido possível. O passo de tempo físico não muda: a meta só define quantos passos são feitos por segundo. Se o computador não alcança a meta, o cronômetro mostra a razão realmente atingida em amarelo e um aviso propõe uma grade mais grossa que alcançaria a meta, dizendo o que se perde; a troca só acontece se você aceitar, e reinicia o ar.</p>
     <p><b>Qualidade</b>: Precisa usa a resolução completa da cena; Equilibrada usa 3/4 das células na largura (cerca de 2,4 vezes mais rápida) e Rápida, metade (cerca de 8 vezes mais rápida). Quanto menos células, menos detalhe: frestas e saídas de ar estreitas ficam grosseiras. Trocar a qualidade reinicia o ar.</p>
+    <p><b>Células da grade</b>: o cálculo vê a cena como uma grade de células, e detalhes menores que algumas células não existem para ele. Quando um objeto ou uma fresta tem menos de 3 células, some ou se parte, ou quando o ar atravessa um sólido pela diagonal, um aviso aparece e o ponto fica marcado na tela. Ligue Células da grade, na seção Visualização, para ver as células sólidas sobre a forma desenhada. Aumente a qualidade ou aproxime os objetos da escala da grade para resolver.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>
     <p><b>Explicações</b>: pare o mouse sobre uma opção por meio segundo (ou chegue a ela com Tab) para ver o que ela faz. Rótulos com sublinhado pontilhado têm explicação. As seções Domínio, Grandezas e Avançado começam recolhidas; clique no título para abrir.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>

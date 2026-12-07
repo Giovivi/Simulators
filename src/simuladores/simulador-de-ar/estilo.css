@@ -53,6 +53,8 @@ details.interno{border:1px solid var(--borda);border-radius:8px;padding:4px 8px;
 details.interno summary{color:var(--suave);font-weight:500}
 .aviso.meta{top:auto;bottom:110px;background:#1d2a3a;border-color:var(--destaque);color:#d6ecff}
 .aviso.meta button{margin-left:6px;padding:2px 8px;font-size:12px}
+.aviso.resolucao{background:#33280f;border-color:#ffb020;color:#ffe7b8}
+.aviso.resolucao button{margin-left:6px;padding:2px 8px;font-size:12px}
 /* painel compacto: valor e unidade na mesma linha do rótulo */
 .campo label{align-items:center}
 .campo .valor{display:flex;align-items:center;gap:4px;flex:none}

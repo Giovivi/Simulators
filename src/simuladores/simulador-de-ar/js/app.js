@@ -17,7 +17,8 @@
     desenho: null, arrasto: null, poligono: null,
     buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
     forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: [],
-    regua: true, gradeRef: false, modoTamanho: 'manter'
+    regua: true, gradeRef: false, modoTamanho: 'manter',
+    verCelulas: false, resolucao: null, resolucaoOculta: null, celulasImg: null
   };
 
   var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
@@ -81,7 +82,12 @@
     if (!E.historico.length) return;
     var o = desserializar(E.historico.pop()); E.cfg = o.cfg; E.elementos = o.elementos; E.sel = -1; reconstruir(); montarPainel();
   }
-  function avisar(txt, info) { var a = $('aviso'); if (!txt) { a.hidden = true; return; } a.hidden = false; a.textContent = txt; a.className = 'aviso' + (info ? ' info' : ''); }
+  function avisar(txt, info) { var a = $('aviso'); if (!txt) { a.hidden = true; posicionarAvisoResolucao(); return; } a.hidden = false; a.textContent = txt; a.className = 'aviso' + (info ? ' info' : ''); posicionarAvisoResolucao(); }
+  // o aviso de resolução fica logo abaixo do aviso geral, quando este aparece
+  function posicionarAvisoResolucao() {
+    var g = $('aviso'), r = $('avisoResolucao'); if (!r || r.hidden) return;
+    r.style.top = g.hidden ? '' : (g.offsetTop + g.offsetHeight + 8) + 'px';
+  }
 
   // ---------------- vista ----------------
   function ajustarTela() {
@@ -129,6 +135,7 @@
     if (av.fontes && av.semSaida) avisar('Não há abertura: o ar não tem por onde sair e a pressão sobe. Use a ferramenta Abertura.', true); else avisar('');
     if (novo) enquadrar();
     atualizarSeletorQualidade();
+    agendarAnaliseGrade();
   }
   function zerarMedia() { if (!E.sol) return; var N = E.sol.N; E.somas = { ux: new Float64Array(N), uy: new Float64Array(N), rho: new Float64Array(N), T: new Float64Array(N) }; E.nMedia = 0; }
 
@@ -317,6 +324,121 @@
     a.textContent = 'Velocidade limitada pelo cálculo em ' + lista.length + (lista.length > 1 ? ' células' : ' célula') +
       ' (marcadas em verde). Ali o resultado não é físico, e forças e velocidades próximas ficam comprometidas. Reduza a velocidade ou aumente a resolução.';
   }
+  /* O que a grade enxerga (LEIAME, seção 2.9): objetos e frestas pequenos demais para a resolução atual.
+   * A análise roda depois de cada reconstrução, com um pequeno atraso para não repetir a conta enquanto
+   * um controle deslizante é arrastado. */
+  var temporizadorGrade = 0;
+  function agendarAnaliseGrade() {
+    E.celulasImg = null;
+    clearTimeout(temporizadorGrade);
+    temporizadorGrade = setTimeout(analisarGrade, 150);
+  }
+  function analisarGrade() {
+    if (!E.sol || !E.esc) return;
+    E.resolucao = Cena.analisarResolucao(E.sol, E.elementos, E.esc.dx);
+    E.resolucao.sol = E.sol;
+    atualizarAvisoResolucao(); atualizarInfoGrade();
+  }
+  var TEXTO_PROBLEMA = { sumiu: 'some na grade', pequeno: 'menor que 3 células', partido: 'partido pela grade' };
+  function assinaturaResolucao(r) {
+    return E.cfg.nx + '|' + r.objetos.map(function (o) { return o.id + o.problema; }).join(',') + '|' + r.frestas.length + '|' + r.vazamentos.length;
+  }
+  function resolucaoVisivel() { var r = E.resolucao; return r && r.sol === E.sol && r.total > 0 && E.resolucaoOculta !== assinaturaResolucao(r); }
+  function plural(n, um, varios) { return n + ' ' + (n > 1 ? varios : um); }
+  function atualizarAvisoResolucao() {
+    var a = $('avisoResolucao'), r = E.resolucao;
+    if (!resolucaoVisivel()) { a.hidden = true; return; }
+    var partes = [], cont = {};
+    r.objetos.forEach(function (o) { cont[o.problema] = (cont[o.problema] || 0) + 1; });
+    var estreitas = r.frestas.filter(function (f) { return !f.fechada; }).length, fechadas = r.frestas.length - estreitas, diag = r.vazamentos.length / 2;
+    if (cont.sumiu) partes.push(plural(cont.sumiu, 'objeto sumiu', 'objetos sumiram'));
+    if (cont.pequeno) partes.push(plural(cont.pequeno, 'objeto tem', 'objetos têm') + ' menos de 3 células');
+    if (cont.partido) partes.push(plural(cont.partido, 'objeto ficou partido', 'objetos ficaram partidos'));
+    if (estreitas) partes.push(plural(estreitas, 'fresta tem', 'frestas têm') + ' menos de 3 células de largura');
+    if (fechadas) partes.push(plural(fechadas, 'fresta desenhada ficou fechada', 'frestas desenhadas ficaram fechadas'));
+    if (diag) partes.push('o ar atravessa sólidos pela diagonal em ' + plural(diag, 'ponto', 'pontos'));
+    $('avisoResolucaoTexto').textContent = 'Pequeno demais para a grade (Δx = ' + textoComprimento(E.esc.dx) + '): ' + partes.join('; ') + '. Marcado na tela.';
+    $('btResolucaoCelulas').textContent = E.verCelulas ? 'Esconder células' : 'Ver células';
+    a.hidden = false; posicionarAvisoResolucao();
+  }
+  function atualizarInfoGrade() {
+    var box = refSel.grade, r = E.resolucao, e = E.elementos[E.sel];
+    if (!box || !e) return;
+    var info = r && r.sol === E.sol ? r.porElemento[E.sel] : null;
+    if (!info) { box.textContent = ''; return; }
+    var t = 'Na grade: ' + plural(info.celulas, 'célula', 'células') + (info.celulas ? ', ' + info.extensao + ' na maior extensão' : '') + '.';
+    if (info.problema) t += ' ' + ({ sumiu: 'O objeto não ocupa nenhum centro de célula e não existe para o cálculo.',
+      pequeno: 'Com menos de 3 células, a forma desenhada se perde: o cálculo vê um bloco de 1 ou 2 células.',
+      partido: 'Partes mais finas que uma célula sumiram e o objeto virou ' + info.partes + ' pedaços.' })[info.problema];
+    box.textContent = t; box.className = 'nota' + (info.problema ? ' alerta' : '');
+  }
+  // camada com as células como o cálculo as vê: sólido, saída de ar e abertura, sem suavização
+  var celCanvas = document.createElement('canvas'), celCtx = celCanvas.getContext('2d');
+  function imagemCelulas() {
+    var sol = E.sol;
+    if (E.celulasImg === sol) return celCanvas;
+    celCanvas.width = sol.nx; celCanvas.height = sol.ny;
+    var img = celCtx.createImageData(sol.nx, sol.ny), d = img.data;
+    for (var i = 0; i < sol.N; i++) {
+      var t = sol.tipo[i], j = 4 * i;
+      if (t === LBM.SOLIDO) { d[j] = 214; d[j + 1] = 222; d[j + 2] = 235; d[j + 3] = 235; }
+      else if (t === LBM.FONTE) { d[j] = 79; d[j + 1] = 227; d[j + 2] = 154; d[j + 3] = 235; }
+      else if (t === LBM.ABERTURA) { d[j] = 240; d[j + 1] = 180; d[j + 2] = 76; d[j + 3] = 235; }
+    }
+    celCtx.putImageData(img, 0, 0); E.celulasImg = sol;
+    return celCanvas;
+  }
+  function desenharCelulas(a, k) {
+    var sol = E.sol, L = sol.nx * k, H = sol.ny * k;
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(imagemCelulas(), a[0], a[1], L, H); ctx.imageSmoothingEnabled = true;
+    if (k >= 6 * dpr) { // linhas da grade, só na parte visível
+      var x0 = Math.max(0, Math.floor(-a[0] / k)), x1 = Math.min(sol.nx, Math.ceil((tela.width - a[0]) / k));
+      var y0 = Math.max(0, Math.floor(-a[1] / k)), y1 = Math.min(sol.ny, Math.ceil((tela.height - a[1]) / k));
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1; ctx.beginPath();
+      for (var x = x0; x <= x1; x++) { ctx.moveTo(a[0] + x * k, a[1] + y0 * k); ctx.lineTo(a[0] + x * k, a[1] + y1 * k); }
+      for (var y = y0; y <= y1; y++) { ctx.moveTo(a[0] + x0 * k, a[1] + y * k); ctx.lineTo(a[0] + x1 * k, a[1] + y * k); }
+      ctx.stroke();
+    }
+    E.elementos.forEach(function (e) { // forma desenhada por cima das células
+      if (!Cena.SOLIDOS[e.tipo]) return;
+      if (e.tipo === 'pincel' || e.tipo === 'parede') { // traços: faixa com a espessura que o cálculo usa
+        var larg = 2 * (e.tipo === 'pincel' ? e.raio : Math.max(e.esp / 2, 0.75 * E.esc.dx)) * E.vista.s;
+        var pts = e.tipo === 'pincel' ? e.pts : [[e.x1, e.y1], [e.x2, e.y2]];
+        ctx.strokeStyle = 'rgba(90,184,255,0.35)'; ctx.lineWidth = larg; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath();
+        pts.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+        if (pts.length === 1) { var p0 = paraTela(pts[0][0], pts[0][1]); ctx.lineTo(p0[0] + 0.01, p0[1]); }
+        ctx.stroke(); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+      }
+      contorno(e, '#5ab8ff', 1.4);
+    });
+  }
+  // marca o que a grade não representa: células das frestas, pontos de passagem diagonal e objetos
+  function desenharProblemas(a, k) {
+    var r = E.resolucao, nx = E.sol.nx, R = 11 * dpr;
+    function celulas(lista, cor) {
+      ctx.fillStyle = cor;
+      for (var c = 0; c < lista.length; c++) { var i = lista[c], x = i % nx, y = (i - x) / nx; ctx.fillRect(a[0] + x * k, a[1] + y * k, Math.max(k, 1), Math.max(k, 1)); }
+    }
+    function anel(px, py, raio, cor) { ctx.strokeStyle = cor; ctx.lineWidth = 2 * dpr; ctx.beginPath(); ctx.arc(px, py, raio, 0, 7); ctx.stroke(); }
+    r.frestas.forEach(function (f) {
+      celulas(f.celulas, f.fechada ? 'rgba(255,92,170,0.85)' : 'rgba(255,176,32,0.85)');
+      anel(a[0] + f.cx * k, a[1] + f.cy * k, Math.max(R, 0.7 * k * Math.sqrt(f.celulas.length)), f.fechada ? '#ff5caa' : '#ffb020');
+    });
+    for (var v = 0; v < r.vazamentos.length; v += 2) { // canto comum das quatro células
+      var i0 = Math.min(r.vazamentos[v], r.vazamentos[v + 1]), x0 = i0 % nx, y0 = (i0 - x0) / nx;
+      var cx = r.vazamentos[v] < r.vazamentos[v + 1] && r.vazamentos[v + 1] - r.vazamentos[v] === nx + 1 ? x0 + 1 : x0;
+      anel(a[0] + cx * k, a[1] + (y0 + 1) * k, Math.max(0.6 * R, 1.2 * k), '#ff5caa');
+    }
+    ctx.font = '600 ' + (11 * dpr) + 'px sans-serif';
+    r.objetos.forEach(function (o) {
+      var e = E.elementos[o.id]; if (!e) return;
+      var b = Cena.caixa(e, 0), p = paraTela((b[0] + b[2]) / 2, (b[1] + b[3]) / 2), raio = Math.max(R, 0.5 * Math.hypot(b[2] - b[0], b[3] - b[1]) * E.vista.s + 4 * dpr);
+      ctx.setLineDash([5 * dpr, 4 * dpr]); anel(p[0], p[1], raio, '#ffb020'); ctx.setLineDash([]);
+      var tx = TEXTO_PROBLEMA[o.problema], w = ctx.measureText(tx).width + 10 * dpr;
+      ctx.fillStyle = 'rgba(12,16,23,0.85)'; ctx.fillRect(p[0] + raio * 0.7, p[1] - raio * 0.7 - 16 * dpr, w, 17 * dpr);
+      ctx.fillStyle = '#ffb020'; ctx.fillText(tx, p[0] + raio * 0.7 + 5 * dpr, p[1] - raio * 0.7 - 4 * dpr);
+    });
+  }
   // campo exibido: instantâneo ou média no tempo
   function fonteDados() {
     var sol = E.sol;
@@ -401,6 +523,8 @@
     }
     mostrarCorte(cortadas);
     E.nCortadas = cortadas.length;
+    if (E.verCelulas) desenharCelulas(a, k);
+    if (resolucaoVisivel()) desenharProblemas(a, k);
     if (E.vetores) desenharVetores(F, a, k);
     if (E.particulas && E.parts) {
       rctx.globalCompositeOperation = 'destination-out'; rctx.fillStyle = 'rgba(0,0,0,0.06)'; rctx.fillRect(0, 0, rastro.width, rastro.height);
@@ -1001,6 +1125,8 @@
       box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
     }
     if (Cena.SOLIDOS[e.tipo]) {
+      box.appendChild(refSel.grade = el('div', { class: 'nota' }));
+      atualizarInfoGrade();
       box.appendChild(refSel.forca = el('div', { class: 'grandezas' }));
       atualizarForca();
     }
@@ -1163,6 +1289,7 @@
     box.appendChild(cb('Partículas', 'particulas', 'Pontos levados pelo ar, com rastro. Mostram as trajetórias, o caminho que o ar percorre.', function () { rctx.clearRect(0, 0, rastro.width, rastro.height); }));
     box.appendChild(cb('Linhas de corrente', 'linhas', 'Curvas tangentes à velocidade no instante atual. Só coincidem com as trajetórias quando o escoamento não muda no tempo.', function () { E.linhasCache = null; }));
     box.appendChild(cb('Vetores', 'vetores', 'Setas com a direção e a intensidade da velocidade em pontos de uma grade.'));
+    box.appendChild(cb('Células da grade', 'verCelulas', 'Mostra as células como o cálculo as vê: claras são sólido, verdes são saída de ar e laranja, abertura. Em azul, a forma desenhada (nos traços, a faixa com a espessura usada). Detalhes menores que uma célula não existem para o cálculo.', atualizarAvisoResolucao));
     box.appendChild(cb('Média no tempo', 'media', 'Mostra a média dos campos a partir do momento em que é ligada, em vez do instante atual. Útil quando o escoamento oscila.', function () { zerarMedia(); E.faixaOk = false; }));
     box.appendChild(cb('Travar escala', 'escalaFixa', 'Mantém os limites da barra de cores, em vez de ajustá-los ao campo atual. Útil para comparar instantes ou cenas.', function () { E.faixaFixa = E.faixa.slice(); montarPainelVisual(); }));
     if (E.escalaFixa) {
@@ -1294,6 +1421,7 @@
   }
 
   var DICA_GRANDEZA = {
+    'Detalhes abaixo da resolução': 'Objetos e frestas que a grade não representa: objetos com menos de 3 células ou que sumiram ou se partiram, frestas com menos de 3 células de largura ou fechadas pela grade e pontos em que o ar atravessa um sólido pela diagonal. O aviso na tela diz quais são.',
     'Tempo simulado': 'Tempo físico decorrido na simulação.',
     'Passos por segundo': 'Passos de tempo calculados por segundo real.',
     'Capacidade do cálculo': 'Quantos segundos simulados o computador consegue calcular por segundo real, sem esperar pela meta de velocidade.',
@@ -1329,7 +1457,8 @@
       [esc.limitado ? 'Reynolds simulado' : 'Reynolds simulado', fmt(ReS, 0), esc.limitado],
       ['τ (relaxação)', fmt(esc.tau, 4)], ['ν efetiva', fmt(esc.nuEf, 7) + ' m²/s', esc.limitado],
       ['Mach de rede (máx.)', fmt(Ma, 3), Ma > 0.3],
-      ['Células com velocidade limitada', fmt(E.nCortadas || 0, 0), E.nCortadas > 0]
+      ['Células com velocidade limitada', fmt(E.nCortadas || 0, 0), E.nCortadas > 0],
+      ['Detalhes abaixo da resolução', E.resolucao && E.resolucao.sol === sol ? fmt(E.resolucao.total, 0) : '–', !!(E.resolucao && E.resolucao.sol === sol && E.resolucao.total > 0)]
     ];
     if (c.termico) {
       var Tmax = c.T0, Tmin = c.T0; E.elementos.forEach(function (e) { if (e.temp != null) { Tmax = Math.max(Tmax, e.temp); Tmin = Math.min(Tmin, e.temp); } });
@@ -1463,6 +1592,8 @@
     montarSeletorVelocidade(); montarSeletorQualidade();
     $('btMetaManter').onclick = function () { E.metaIgnorada = chaveMeta(); $('avisoMeta').hidden = true; };
     $('btMetaResolucao').onclick = aplicarResolucaoMeta;
+    $('btResolucaoCelulas').onclick = function () { E.verCelulas = !E.verCelulas; montarPainelVisual(); atualizarAvisoResolucao(); };
+    $('btResolucaoOcultar').onclick = function () { if (E.resolucao) E.resolucaoOculta = assinaturaResolucao(E.resolucao); atualizarAvisoResolucao(); };
     $('btReiniciar').onclick = function () { reconstruir(true); E.sondaHist = {}; };
     $('btDesfazer').onclick = desfazer;
     $('btSalvar').onclick = function () { baixar('cena_simulador_ar.json', serializar(), 'application/json'); };
