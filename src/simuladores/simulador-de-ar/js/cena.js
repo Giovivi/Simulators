@@ -25,7 +25,8 @@ var Cena = (function () {
     switch (e.tipo) {
       case 'circulo': var a = x - e.cx, b = y - e.cy; return a * a + b * b <= e.r * e.r;
       case 'retangulo':
-        var c = Math.cos(-e.rot * Math.PI / 180), s = Math.sin(-e.rot * Math.PI / 180), lx = x - e.cx, ly = y - e.cy;
+        // rot em graus, anti-horário na tela (y para baixo), igual ao desenho do contorno
+        var c = Math.cos(e.rot * Math.PI / 180), s = Math.sin(e.rot * Math.PI / 180), lx = x - e.cx, ly = y - e.cy;
         var rx = lx * c - ly * s, ry = lx * s + ly * c, rr = Math.min(e.raioCanto || 0, e.w / 2, e.h / 2);
         var qx = Math.abs(rx) - (e.w / 2 - rr), qy = Math.abs(ry) - (e.h / 2 - rr);
         if (qx > rr || qy > rr) return false;
