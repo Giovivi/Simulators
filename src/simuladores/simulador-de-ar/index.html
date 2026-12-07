@@ -20,7 +20,8 @@
     <label class="cenario" title="Quantos segundos simulados por segundo real. O cronômetro mostra a razão realmente atingida.">Velocidade <select id="selVelocidade"></select></label>
     <label class="cenario" title="Menos células na grade: a simulação fica mais rápida e perde detalhes pequenos. Trocar reinicia o ar.">Qualidade <select id="selQualidade"></select></label>
     <button id="btReiniciar" title="Zera o escoamento e mantém a geometria">Reiniciar ar</button>
-    <button id="btDesfazer" title="Desfazer (Ctrl+Z)">Desfazer</button>
+    <button id="btDesfazer" title="Desfaz a última mudança na cena (Ctrl+Z)">Desfazer</button>
+    <button id="btRefazer" title="Refaz o que foi desfeito (Ctrl+Y ou Ctrl+Shift+Z)">Refazer</button>
   </div>
   <div class="grupo">
     <button id="btSalvar" data-dica="Salva a geometria e os ajustes num arquivo .json.">Salvar cena</button>
@@ -69,7 +70,7 @@
     <p><b>Cronômetro</b>: no canto superior direito da simulação aparece o tempo físico simulado (minutos:segundos,centésimos). Abaixo dele, quantos segundos simulados passam a cada segundo real; o cálculo costuma ser mais lento que o tempo real. Ele volta a zero ao reiniciar o ar ou trocar de cenário.</p>
     <p><b>Velocidade</b>: no seletor ao lado de Pausar, escolha Tempo real (1×), 2×, 10× ou 60× para que cada segundo real corresponda a esse número de segundos simulados, ou Máxima para calcular o mais rápido possível. O passo de tempo físico não muda: a meta só define quantos passos são feitos por segundo. Se o computador não alcança a meta, o cronômetro mostra a razão realmente atingida em amarelo e um aviso propõe uma grade mais grossa que alcançaria a meta, dizendo o que se perde; a troca só acontece se você aceitar, e reinicia o ar.</p>
     <p><b>Qualidade</b>: Precisa usa a resolução completa da cena; Equilibrada usa 3/4 das células na largura (cerca de 2,4 vezes mais rápida) e Rápida, metade (cerca de 8 vezes mais rápida). Quanto menos células, menos detalhe: frestas e saídas de ar estreitas ficam grosseiras. Trocar a qualidade reinicia o ar.</p>
-    <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista.</p>
+    <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Delete apaga o selecionado; Ctrl+Z desfaz; Ctrl+Y ou Ctrl+Shift+Z refaz; Ctrl+C copia, Ctrl+X recorta, Ctrl+V cola e Ctrl+D duplica o selecionado; as setas movem o selecionado uma célula da grade (com Shift, dez células; com Alt, um décimo de célula); Shift+H espelha da esquerda para a direita e Shift+V de cima para baixo, em torno do centro do objeto; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista. No Mac, use Cmd no lugar de Ctrl.</p>
     <p><b>Explicações</b>: pare o mouse sobre uma opção por meio segundo (ou chegue a ela com Tab) para ver o que ela faz. Rótulos com sublinhado pontilhado têm explicação. As seções Domínio, Grandezas e Avançado começam recolhidas; clique no título para abrir.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
     <button id="btFecharAjuda">Fechar</button>
