@@ -17,8 +17,16 @@
     desenho: null, arrasto: null, poligono: null,
     buf: null, somas: null, nMedia: 0, linhasCache: null, parts: null, fontesCel: [],
     forcasMed: {}, sondaHist: {}, aviso: '', alfaMapa: 0.62, comparacoes: [],
-    regua: true, gradeRef: false, modoTamanho: 'manter'
+    regua: true, gradeRef: false, modoTamanho: 'manter',
+    encaixe: lerEncaixe(), marca: null // encaixe ao desenhar e ponto encaixado (para a marca na tela)
   };
+  // preferências de encaixe guardadas entre as sessões
+  function lerEncaixe() {
+    var o = { grade: true, objetos: true, passo: 0 };
+    try { var g = JSON.parse(localStorage.getItem('simuladorAr.encaixe')); if (g) for (var k in o) if (k in g) o[k] = g[k]; } catch (err) { /* sem armazenamento local */ }
+    return o;
+  }
+  function gravarEncaixe() { try { localStorage.setItem('simuladorAr.encaixe', JSON.stringify(E.encaixe)); } catch (err) { /* sem armazenamento local */ } }
 
   var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
     poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', sonda: 'Sonda' };
@@ -48,7 +56,7 @@
     selecionar: 'Clique para selecionar e arraste para mover. Nas formas, os quadrados mudam o tamanho, a bolinha de cima gira e, no polígono, os vértices se arrastam. Na saída de ar, arraste a ponta da seta para mudar direção e velocidade. As setas do teclado movem o selecionado uma célula (Shift: dez; Alt: um décimo).',
     fonte: 'Arraste um traço onde o ar sai. A seta começa perpendicular ao traço, apontando para dentro do ambiente.',
     abertura: 'Arraste um traço por onde o ar pode sair do ambiente (pressão ambiente).',
-    parede: 'Arraste para criar a parede. As pontas se encaixam em paredes existentes. Shift prende o ângulo.',
+    parede: 'Arraste para criar a parede. Shift prende o ângulo; Ctrl desliga o encaixe.',
     vao: 'Arraste sobre uma parede para abrir uma porta ou janela.',
     circulo: 'Arraste do centro para fora. Depois, com Selecionar, as alças mudam o raio.', retangulo: 'Arraste de um canto ao outro. Depois, com Selecionar, use as alças para mudar o tamanho e girar.',
     poligono: 'Clique nos vértices. Feche com duplo clique, Enter ou clicando no primeiro ponto. Esc cancela.',
@@ -476,8 +484,8 @@
     }
     rotulosPendentes = [];
     desenharElementos();
-    desenharPrevia();
     if (E.regua || E.gradeRef) Dominio.desenharRegua(ctx, { W: tela.width, H: tela.height, s: E.vista.s, ox: E.vista.ox, oy: E.vista.oy, largura: E.cfg.largura, altura: E.cfg.altura, dpr: dpr, grade: E.gradeRef, semRegua: !E.regua });
+    desenharPrevia(); // medidas por cima da régua
     // rótulos por último, para que os que ficam perto da borda não sejam cobertos pela régua
     var rp = rotulosPendentes; rotulosPendentes = null; rp.forEach(function (r) { rotuloTela.apply(null, r); });
     atualizarBarra(inf, paleta);
@@ -858,29 +866,65 @@
     else if (e.tipo === 'mascara') { p = paraTela(e.x0, e.y0); ctx.rect(p[0], p[1], e.mw * e.esc * s, e.mh * e.esc * s); }
     ctx.stroke(); ctx.setLineDash([]);
   }
+  // etiqueta de medida: texto claro sobre fundo escuro, com o canto (x, y) em pixels de tela; alinhar: 'esq', 'meio' ou 'dir'
+  function etiqueta(texto, x, y, alinhar, cor) {
+    ctx.font = '600 ' + (11.5 * dpr) + 'px sans-serif';
+    var w = ctx.measureText(texto).width + 12 * dpr, h = 18 * dpr;
+    var x0 = alinhar === 'meio' ? x - w / 2 : alinhar === 'dir' ? x - w : x;
+    x0 = Math.max(2 * dpr, Math.min(tela.width - w - 2 * dpr, x0)); y = Math.max(h + 2 * dpr, Math.min(tela.height - 2 * dpr, y));
+    ctx.fillStyle = 'rgba(12,16,23,0.86)'; ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 1 * dpr; // mesma pílula de rotuloTela
+    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x0, y - h, w, h, h / 2); else ctx.rect(x0, y - h, w, h); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = cor || '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(texto, x0 + 6 * dpr, y - 5 * dpr);
+  }
+  function textoTraco(x0, y0, x1, y1) { return Medidas.comprimento(Math.hypot(x1 - x0, y1 - y0)) + '   ' + Medidas.graus(Medidas.angulo(x0, y0, x1, y1)); }
+  function textoPosicao(x, y) { return 'x ' + Medidas.comprimento(x) + '   z ' + Medidas.comprimento(E.cfg.altura - y); }
+  // marca do ponto encaixado: quadrado em pontos notáveis, losango em arestas, cruz na grade
+  function desenharMarca() {
+    var m = E.marca; if (!m) return;
+    var p = paraTela(m.x, m.y), r = 6 * dpr;
+    ctx.save(); ctx.setLineDash([]); ctx.lineWidth = 1.6 * dpr; ctx.strokeStyle = '#8fd3ff'; ctx.beginPath();
+    if (m.tipo === 'ponto') ctx.rect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+    else if (m.tipo === 'aresta') { ctx.moveTo(p[0], p[1] - r); ctx.lineTo(p[0] + r, p[1]); ctx.lineTo(p[0], p[1] + r); ctx.lineTo(p[0] - r, p[1]); ctx.closePath(); }
+    else { r = 4 * dpr; ctx.moveTo(p[0] - r, p[1]); ctx.lineTo(p[0] + r, p[1]); ctx.moveTo(p[0], p[1] - r); ctx.lineTo(p[0], p[1] + r); }
+    ctx.stroke(); ctx.restore();
+  }
   function desenharPrevia() {
-    var d = E.desenho;
+    var d = E.desenho, A = E.arrasto, gap = 12 * dpr;
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
     if (d) {
       var a = paraTela(d.x0, d.y0), b = paraTela(d.x1, d.y1);
       ctx.beginPath();
-      if (d.tipo === 'circulo') ctx.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, 7);
+      if (d.tipo === 'circulo') { ctx.arc(a[0], a[1], Math.hypot(b[0] - a[0], b[1] - a[1]), 0, 7); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
       else if (d.tipo === 'retangulo') ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
       else if (d.tipo === 'pincel') d.pts.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
       else { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
-      ctx.stroke();
-      if (d.tipo === 'parede' || d.tipo === 'fonte' || d.tipo === 'abertura' || d.tipo === 'vao') {
-        var L = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), ang = Math.atan2(-(d.y1 - d.y0), d.x1 - d.x0) * 180 / Math.PI;
-        rotuloTela(fmt(L, 2) + ' m   ' + fmt(ang, 0) + '°', b[0] + 12 * dpr, b[1] - 14 * dpr, '#ffffff', 'esq');
-      }
+      ctx.stroke(); ctx.setLineDash([]);
+      if (d.tipo === 'circulo') {
+        var R = Math.hypot(d.x1 - d.x0, d.y1 - d.y0);
+        etiqueta('r ' + Medidas.comprimento(R) + '   Ø ' + Medidas.comprimento(2 * R), b[0] + gap, b[1] - gap / 2);
+      } else if (d.tipo === 'retangulo') { // largura sobre a aresta de cima, altura ao lado da aresta direita
+        var xa = Math.min(a[0], b[0]), xb = Math.max(a[0], b[0]), ya = Math.min(a[1], b[1]), yb = Math.max(a[1], b[1]);
+        etiqueta(Medidas.comprimento(Math.abs(d.x1 - d.x0)), (xa + xb) / 2, ya - 6 * dpr, 'meio');
+        etiqueta(Medidas.comprimento(Math.abs(d.y1 - d.y0)), xb + 8 * dpr, (ya + yb) / 2 + 9 * dpr);
+      } else if (d.tipo !== 'pincel') etiqueta(textoTraco(d.x0, d.y0, d.x1, d.y1), b[0] + gap, b[1] - gap / 2);
     }
     if (E.poligono) {
-      ctx.beginPath(); E.poligono.pts.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
-      if (E.poligono.mouse) { var m = paraTela(E.poligono.mouse[0], E.poligono.mouse[1]); ctx.lineTo(m[0], m[1]); }
+      var P = E.poligono.pts, mw = E.poligono.mouse;
+      ctx.beginPath(); P.forEach(function (q, i) { var p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+      if (mw) { var m = paraTela(mw[0], mw[1]); ctx.lineTo(m[0], m[1]); }
       ctx.stroke();
-      var p0 = paraTela(E.poligono.pts[0][0], E.poligono.pts[0][1]); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(p0[0], p0[1], 6 * dpr, 0, 7); ctx.stroke();
+      var p0 = paraTela(P[0][0], P[0][1]); ctx.setLineDash([]); ctx.beginPath(); ctx.arc(p0[0], p0[1], 6 * dpr, 0, 7); ctx.stroke();
+      if (mw) { var u = P[P.length - 1]; etiqueta(textoTraco(u[0], u[1], mw[0], mw[1]), m[0] + gap, m[1] - gap / 2); }
     }
     ctx.setLineDash([]);
+    var es = E.elementos[E.sel];
+    if (A && es && A.ponta) { var pp = A.ponta === 'p1' ? paraTela(es.x1, es.y1) : paraTela(es.x2, es.y2);
+      etiqueta(A.ponta === 'p1' ? textoTraco(es.x2, es.y2, es.x1, es.y1) : textoTraco(es.x1, es.y1, es.x2, es.y2), pp[0] + gap, pp[1] - gap / 2); }
+    if (A && es && A.mover && A.moveu) { var c = Medidas.centro(es), pc = paraTela(c[0], c[1]);
+      ctx.strokeStyle = '#8fd3ff'; ctx.lineWidth = 1.5 * dpr; ctx.beginPath(); ctx.arc(pc[0], pc[1], 3 * dpr, 0, 7); ctx.stroke();
+      etiqueta(textoPosicao(c[0], c[1]), pc[0] + gap, pc[1] - gap / 2, 'esq', '#8fd3ff'); }
+    desenharMarca();
   }
   function atualizarBarra(inf, paleta) {
     if (E._barraPaleta !== paleta) { Visual.barra($('cbCanvas'), paleta); E._barraPaleta = paleta; }
@@ -919,14 +963,22 @@
 
   // ---------------- interação ----------------
   function largParedePadrao() { return Math.max(2.2 * E.esc.dx, E.cfg.largura * 0.008); }
-  function encaixar(x, y) {
-    var melhor = null, lim = 12 * dpr / E.vista.s;
-    E.elementos.forEach(function (e) {
-      if (e.tipo !== 'parede') return;
-      [[e.x1, e.y1], [e.x2, e.y2]].forEach(function (p) { var d = Math.hypot(p[0] - x, p[1] - y); if (d < lim) { lim = d; melhor = p; } });
-    });
-    return melhor ? melhor.slice() : [x, y];
+  /* Encaixe (snap): opções para Medidas.encaixar. ignorar: índice do elemento que não atrai (o que está
+   * sendo editado); extras: pontos adicionais, como os vértices do polígono em construção. */
+  function opcEncaixe(ignorar, extras) {
+    return { elementos: E.elementos, ignorar: ignorar == null ? -1 : ignorar, extras: extras, tol: 10 * dpr / E.vista.s,
+      objetos: E.encaixe.objetos, grade: E.encaixe.grade ? Medidas.passoGrade(E.encaixe.passo, E.vista.s, dpr) : 0,
+      largura: E.cfg.largura, altura: E.cfg.altura };
   }
+  function semEncaixe(ev) { return ev && (ev.ctrlKey || ev.metaKey); } // Ctrl (ou Cmd) desenha livre
+  // ponto encaixado e limitado ao domínio; guarda a marca a desenhar
+  function encaixar(x, y, ev, ignorar, extras) {
+    if (semEncaixe(ev)) { E.marca = null; return limitar(x, y); }
+    var r = Medidas.encaixar(x, y, opcEncaixe(ignorar, extras));
+    E.marca = r.tipo ? r : null;
+    return limitar(r.x, r.y);
+  }
+  var DESENHA = { fonte: 1, abertura: 1, parede: 1, vao: 1, circulo: 1, retangulo: 1, poligono: 1, sonda: 1 }; // ferramentas com encaixe
   function prenderAngulo(x0, y0, x, y) {
     var L = Math.hypot(x - x0, y - y0), a = Math.atan2(y - y0, x - x0), q = Math.PI / 12; a = Math.round(a / q) * q;
     return [x0 + L * Math.cos(a), y0 + L * Math.sin(a)];
@@ -986,26 +1038,27 @@
       var af = alcaFormaEm(p); if (af) { iniciarArrastoForma(af, w); return; }
       var antes = E.sel; E.alcaLado = null;
       if (!ladoPoligonoEm(E.elementos[E.sel], w[0], w[1])) { E.sel = acertar(w[0], w[1]); montarPainel(); } // clique no lado mantém a seleção (duplo clique acrescenta vértice)
-      if (E.sel >= 0) E.arrasto = { mover: true, x: w[0], y: w[1], moveu: false, estado: serializar(), alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) };
+      if (E.sel >= 0) E.arrasto = { mover: true, x0: w[0], y0: w[1], feito: [0, 0], pts: Medidas.pontos(E.elementos[E.sel]), moveu: false, estado: serializar(), alternar: antes === E.sel && /fonte|abertura|vao/.test(E.elementos[E.sel].tipo) };
       return;
     }
     if (f === 'borracha') { var id = acertar(w[0], w[1]); if (id >= 0) { guardarHistorico(true); E.elementos.splice(id, 1); E.sel = -1; E.sondaHist = {}; reconstruir(); montarPainel(); } return; }
-    if (f === 'sonda') { adicionar({ tipo: 'sonda', x: w[0], y: w[1], grandeza: 'mod' }); return; }
+    if (f === 'sonda') { var qs = encaixar(w[0], w[1], ev); E.marca = null; adicionar({ tipo: 'sonda', x: qs[0], y: qs[1], grandeza: 'mod' }); return; }
     if (f === 'poligono') {
       if (!E.poligono) E.poligono = { pts: [] };
       var P = E.poligono.pts;
       if (P.length >= 3) { var p0 = paraTela(P[0][0], P[0][1]); if (Math.hypot(p0[0] - p[0], p0[1] - p[1]) < 10 * dpr) { fecharPoligono(); return; } }
-      var q = limitar(w[0], w[1]); if (ev.shiftKey && P.length) q = prenderAngulo(P[P.length - 1][0], P[P.length - 1][1], q[0], q[1]);
+      var q = ev.shiftKey && P.length ? limitar.apply(null, prenderAngulo(P[P.length - 1][0], P[P.length - 1][1], w[0], w[1])) : encaixar(w[0], w[1], ev, -1, P);
       P.push(q); return;
     }
-    var q0 = limitar(w[0], w[1]); if (f === 'parede') q0 = encaixar(q0[0], q0[1]);
+    var q0 = f === 'pincel' ? limitar(w[0], w[1]) : encaixar(w[0], w[1], ev);
     E.desenho = { tipo: f, x0: q0[0], y0: q0[1], x1: q0[0], y1: q0[1], pts: [q0] };
   });
   window.addEventListener('mousemove', function (ev) {
     var p = posMouse(ev), w = paraMundo(p[0], p[1]), A = E.arrasto;
-    if (E.poligono) E.poligono.mouse = w;
+    if (E.poligono) E.poligono.mouse = ev.shiftKey && E.poligono.pts.length ? prenderAngulo(E.poligono.pts[E.poligono.pts.length - 1][0], E.poligono.pts[E.poligono.pts.length - 1][1], w[0], w[1]) : encaixar(w[0], w[1], ev, -1, E.poligono.pts);
+    else if (!A && !E.desenho && DESENHA[E.ferramenta]) { if (ev.target === tela) encaixar(w[0], w[1], ev); else E.marca = null; } // mostra onde o clique cairia
     if (ev.target === tela) mostrarCursor(w);
-    if (A && A.estado && !A.registrado) { empilhar(A.estado); E.ultimoHist = performance.now(); A.registrado = true; }
+    if (A && A.estado && !A.registrado && !A.mover) { empilhar(A.estado); E.ultimoHist = performance.now(); A.registrado = true; }
     if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
     if (A && A.seta) { // direção pelo ângulo e velocidade pelo comprimento da seta; Ctrl muda só a direção
       var e = E.elementos[E.sel], m = meioTela(e), dxp = p[0] - m[0], dyp = p[1] - m[1], ang = Math.atan2(-dyp, dxp) * 180 / Math.PI;
@@ -1018,25 +1071,33 @@
       atualizarCamposSelecao(); return;
     }
     if (A && A.ponta) { // estica ou gira o traço pela extremidade
-      var et = E.elementos[E.sel], q1 = limitar(w[0], w[1]), o = A.ponta === 'p1' ? [et.x2, et.y2] : [et.x1, et.y1];
-      if (et.tipo === 'parede') q1 = encaixar(q1[0], q1[1]);
-      if (ev.shiftKey) q1 = prenderAngulo(o[0], o[1], q1[0], q1[1]);
+      var et = E.elementos[E.sel], o = A.ponta === 'p1' ? [et.x2, et.y2] : [et.x1, et.y1];
+      var q1 = ev.shiftKey ? limitar.apply(null, prenderAngulo(o[0], o[1], w[0], w[1])) : encaixar(w[0], w[1], ev, E.sel);
       if (Math.hypot(q1[0] - o[0], q1[1] - o[1]) < 1.5 * E.esc.dx) return;
       if (A.ponta === 'p1') { et.x1 = q1[0]; et.y1 = q1[1]; } else { et.x2 = q1[0]; et.y2 = q1[1]; }
-      atualizarCamposSelecao(); return;
+      atualizarCamposSelecao(); atualizarPosicoes(); return;
     }
-    if (A && A.forma) { arrastarForma(A, w, ev.shiftKey); return; }
-    if (A && A.mover) { var el = E.elementos[E.sel]; mover(el, w[0] - A.x, w[1] - A.y); A.x = w[0]; A.y = w[1]; A.moveu = true; return; }
+    if (A && A.mover) { // desloca a partir da posição original, com encaixe de um ponto notável do objeto
+      var ddx = w[0] - A.x0, ddy = w[1] - A.y0;
+      if (!A.moveu && Math.hypot(ddx, ddy) * E.vista.s < 4 * dpr) return; // clique sem arrasto não move nem encaixa
+      if (!A.registrado) { empilhar(A.estado); E.ultimoHist = performance.now(); A.registrado = true; }
+      var rd = semEncaixe(ev) ? { dx: ddx, dy: ddy, ponto: null } : Medidas.encaixarDeslocamento(A.pts, ddx, ddy, opcEncaixe(E.sel));
+      mover(E.elementos[E.sel], rd.dx - A.feito[0], rd.dy - A.feito[1]); A.feito = [rd.dx, rd.dy]; A.moveu = true;
+      E.marca = rd.ponto ? { x: rd.ponto[0], y: rd.ponto[1], tipo: rd.tipo } : null;
+      atualizarPosicoes(); return;
+    }
+    if (A && A.forma) { arrastarForma(A, w, ev.shiftKey); atualizarPosicoes(); return; }
     if (!A && E.ferramenta === 'selecionar') atualizarPonteiro(p, w, ev.target === tela);
     var d = E.desenho; if (!d) return;
-    var q = limitar(w[0], w[1]);
-    if (d.tipo === 'parede') q = encaixar(q[0], q[1]);
-    if (ev.shiftKey && d.tipo !== 'pincel' && d.tipo !== 'circulo' && d.tipo !== 'retangulo') q = prenderAngulo(d.x0, d.y0, q[0], q[1]);
+    var q;
+    if (d.tipo === 'pincel') q = limitar(w[0], w[1]);
+    else if (ev.shiftKey && d.tipo !== 'circulo' && d.tipo !== 'retangulo') { q = limitar.apply(null, prenderAngulo(d.x0, d.y0, w[0], w[1])); E.marca = null; }
+    else q = encaixar(w[0], w[1], ev);
     d.x1 = q[0]; d.y1 = q[1];
     if (d.tipo === 'pincel') { var u = d.pts[d.pts.length - 1]; if (Math.hypot(u[0] - q[0], u[1] - q[1]) > E.esc.dx) d.pts.push(q); }
   });
   window.addEventListener('mouseup', function () {
-    var A = E.arrasto; E.arrasto = null;
+    var A = E.arrasto; E.arrasto = null; E.marca = null;
     if (A && (A.seta || A.ponta || A.forma)) tela.style.cursor = 'default';
     if (A && A.forma) { if (A.moveu) { reconstruir(); montarPainel(); } return; }
     if (A && (A.seta || A.ponta) && !A.registrado) return; // clique na alça sem arrastar
@@ -1045,7 +1106,7 @@
       empilhar(A.estado); var el0 = E.elementos[E.sel]; el0.fechada = !el0.fechada; reconstruir(); montarPainel(); return;
     }
     var d = E.desenho; if (!d) return; E.desenho = null;
-    var L = Math.hypot(d.x1 - d.x0, d.y1 - d.y0), min = E.esc.dx * 1.5;
+    var L = Math.round(Math.hypot(d.x1 - d.x0, d.y1 - d.y0) * 1e9) / 1e9, min = E.esc.dx * 1.5; // sem resíduo de ponto flutuante
     if (d.tipo !== 'pincel' && L < min) return;
     var e;
     switch (d.tipo) {
@@ -1054,7 +1115,7 @@
       case 'parede': e = { tipo: 'parede', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao(), temp: null }; break;
       case 'vao': e = { tipo: 'vao', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao() * 2.5 }; break;
       case 'circulo': e = { tipo: 'circulo', cx: d.x0, cy: d.y0, r: L, temp: null }; break;
-      case 'retangulo': e = { tipo: 'retangulo', cx: (d.x0 + d.x1) / 2, cy: (d.y0 + d.y1) / 2, w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0), rot: 0, raioCanto: 0, temp: null };
+      case 'retangulo': e = { tipo: 'retangulo', cx: (d.x0 + d.x1) / 2, cy: (d.y0 + d.y1) / 2, w: Math.round(Math.abs(d.x1 - d.x0) * 1e9) / 1e9, h: Math.round(Math.abs(d.y1 - d.y0) * 1e9) / 1e9, rot: 0, raioCanto: 0, temp: null };
         if (e.w < min || e.h < min) return; break;
       case 'pincel': if (d.pts.length < 2) d.pts.push([d.x1 + 1e-4, d.y1]); e = { tipo: 'pincel', pts: d.pts, raio: largParedePadrao() * 0.8, temp: null }; break;
     }
@@ -1086,7 +1147,7 @@
   tela.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
   window.addEventListener('keydown', function (ev) {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
-    if (ev.key === 'Escape') { E.poligono = null; E.desenho = null; E.sel = -1; montarPainel(); return; }
+    if (ev.key === 'Escape') { E.poligono = null; E.desenho = null; E.marca = null; E.sel = -1; montarPainel(); return; }
     if (ev.key === 'Enter' && E.poligono) { fecharPoligono(); return; }
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && E.sel >= 0) { apagarSelecionado(); ev.preventDefault(); return; }
     var k = ev.key.toLowerCase(), ctrl = ev.ctrlKey || ev.metaKey;
@@ -1227,6 +1288,62 @@
     c._rg = rg; c._num = num; c._saida = saida;
     return c;
   }
+  /* Par de coordenadas em metros: x a partir da esquerda e z a partir da borda de baixo, como na régua.
+   * ler() devolve o ponto interno [x, y]; aplicar(x, y) recebe o ponto interno novo. */
+  function campoXZ(rot, ler, aplicar, dica) {
+    var ix = el('input', { type: 'number', step: 'any' }), iz = el('input', { type: 'number', step: 'any' });
+    function mudou() {
+      var x = parseFloat(String(ix.value).replace(',', '.')), z = parseFloat(String(iz.value).replace(',', '.'));
+      if (!isFinite(x) || !isFinite(z)) { atualizar(); return; }
+      guardarHistorico(true); aplicar(x, E.cfg.altura - z); reconstruir(); atualizarPosicoes(); atualizarCamposSelecao();
+    }
+    function atualizar() {
+      var p = ler();
+      if (document.activeElement !== ix) ix.value = +p[0].toFixed(3);
+      if (document.activeElement !== iz) iz.value = +(E.cfg.altura - p[1]).toFixed(3);
+    }
+    ix.addEventListener('change', mudou); iz.addEventListener('change', mudou);
+    var c = el('div', { class: 'campo xz' }, [el('label', {}, [rotulo(rot, dica), el('span', { class: 'valor' }, [
+      el('span', { class: 'eixo', texto: 'x' }), ix, el('span', { class: 'eixo', texto: 'z' }), iz, el('span', { class: 'unid', texto: 'm' })])])]);
+    c._atualizar = atualizar; atualizar();
+    (refSel.posicoes = refSel.posicoes || []).push(c);
+    return c;
+  }
+  // campo numérico simples (sem controle deslizante) que acompanha o objeto ao ser arrastado
+  function campoMedida(rot, ler, aplicar, unid, dec, dica) {
+    var c = campoNum(rot, +ler().toFixed(dec), -1e6, 1e6, 'any', unid, function (v) { aplicar(v); reconstruir(); atualizarPosicoes(); }, { dec: dec, dica: dica, semBarra: true });
+    c._atualizar = function () { if (document.activeElement !== c._num) c._num.value = +ler().toFixed(dec); };
+    (refSel.posicoes = refSel.posicoes || []).push(c);
+    return c;
+  }
+  function atualizarPosicoes() { (refSel.posicoes || []).forEach(function (c) { c._atualizar(); }); }
+  var DICA_POS = 'x medido a partir da borda esquerda e z (altura) a partir da borda de baixo do domínio, como nas réguas.';
+  /* Grupo Posição: coordenadas em metros de cada objeto, editáveis. */
+  function grupoPosicao(e) {
+    var g = grupo('Posição', e.tipo !== 'fonte', 'Coordenadas em metros. ' + DICA_POS + ' Arrastar o objeto na tela atualiza os valores.');
+    if ('x1' in e) {
+      g.appendChild(campoXZ('Início', function () { return [e.x1, e.y1]; }, function (x, y) { e.x1 = x; e.y1 = y; }, 'Primeira ponta do traço.'));
+      g.appendChild(campoXZ('Fim', function () { return [e.x2, e.y2]; }, function (x, y) { e.x2 = x; e.y2 = y; }, 'Segunda ponta do traço.'));
+      if (e.tipo !== 'fonte') { // na saída de ar, o comprimento fica na própria seção e "ângulo" é a direção do ar
+        g.appendChild(campoMedida('Comprimento', function () { return Math.hypot(e.x2 - e.x1, e.y2 - e.y1); }, function (v) {
+          var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), k = Math.max(v, 1.5 * E.esc.dx) / (L || 1); e.x2 = e.x1 + (e.x2 - e.x1) * k; e.y2 = e.y1 + (e.y2 - e.y1) * k;
+        }, 'm', 3, 'Distância entre as pontas. Muda a posição do fim, mantendo o início.'));
+        g.appendChild(campoMedida('Ângulo', function () { return Medidas.angulo(e.x1, e.y1, e.x2, e.y2); }, function (v) {
+          var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), a = v * Math.PI / 180; e.x2 = e.x1 + L * Math.cos(a); e.y2 = e.y1 - L * Math.sin(a);
+        }, '°', 1, 'Inclinação do traço do início para o fim, no sentido anti-horário a partir da horizontal para a direita. Gira em torno do início.'));
+      }
+    } else {
+      var nomeRef = e.tipo === 'sonda' ? 'Posição' : 'Centro';
+      var dicaRef = e.tipo === 'circulo' || e.tipo === 'retangulo' || e.tipo === 'roda' ? 'Centro do objeto.' : e.tipo === 'sonda' ? 'Ponto medido.' : 'Centro do retângulo que envolve o objeto.';
+      g.appendChild(campoXZ(nomeRef, function () { return Medidas.centro(e); }, function (x, y) { var c = Medidas.centro(e); mover(e, x - c[0], y - c[1]); }, dicaRef));
+      if (e.tipo === 'poligono') {
+        var vs = grupo('Vértices (' + e.pts.length + ')', false, 'Coordenadas de cada vértice, na ordem em que foram desenhados.');
+        e.pts.forEach(function (p, i) { vs.appendChild(campoXZ(String(i + 1), function () { return p; }, function (x, y) { p[0] = x; p[1] = y; })); });
+        g.appendChild(vs);
+      }
+    }
+    return g;
+  }
   // caixa de marcar com rótulo e dica; aoMudar(marcado) é chamado ao mudar
   function campoCaixa(rot, marcado, aoMudar, dica) {
     var i = el('input', { type: 'checkbox' }); i.checked = !!marcado;
@@ -1293,6 +1410,7 @@
         onclick: function () { guardarHistorico(true); e.fechada = !e.fechada; r(); montarPainel(); } }));
     }
     box.appendChild(cab);
+    box.appendChild(grupoPosicao(e));
     if (e.tipo === 'fonte') montarPainelFonte(box, e, r);
     if (e.tipo === 'parede' || e.tipo === 'vao') {
       box.appendChild(campoNum(e.tipo === 'vao' ? 'Largura do corte' : 'Espessura', e.esp, E.esc.dx, Math.max(0.5, E.cfg.largura * 0.05), E.esc.dx / 4, 'm', function (v) { e.esp = v; r(); },
@@ -1479,6 +1597,21 @@
     ], '<span class="nota">U = ' + U + ', D = ' + Dm + '</span>');
   }
 
+  /* Seção Desenho: encaixe na grade da régua e em objetos. */
+  var PASSOS_GRADE = [[0, 'Automático'], [0.01, '1 cm'], [0.05, '5 cm'], [0.1, '10 cm'], [0.25, '25 cm'], [0.5, '50 cm'], [1, '1 m']];
+  function montarPainelDesenho() {
+    var box = $('propDesenho'), c = E.encaixe; box.innerHTML = '';
+    box.appendChild(campoCaixa('Encaixar na grade', c.grade, function (v) { c.grade = v; gravarEncaixe(); montarPainelDesenho(); },
+      'Pontos desenhados e objetos movidos caem nas marcas da grade, com x contado da borda esquerda e z da borda de baixo, como nas réguas. Segure Ctrl para desenhar livre.'));
+    if (c.grade) {
+      var sel = el('select', {});
+      PASSOS_GRADE.forEach(function (o) { var op = el('option', { value: o[0], texto: o[1] }); if (o[0] === c.passo) op.selected = true; sel.appendChild(op); });
+      sel.addEventListener('change', function () { c.passo = +sel.value; gravarEncaixe(); });
+      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Passo', 'Distância entre as marcas da grade. Automático usa a menor divisão da régua, que fica mais fina ao aproximar a vista.'), sel])]));
+    }
+    box.appendChild(campoCaixa('Encaixar em objetos', c.objetos, function (v) { c.objetos = v; gravarEncaixe(); },
+      'Pontos a menos de 10 pixels de uma ponta, canto, vértice, centro ou aresta de outro objeto, ou das bordas do domínio, se prendem a ele. Tem prioridade sobre a grade. Segure Ctrl para desenhar livre.'));
+  }
   function montarPainelVisual() {
     var box = $('propVisual'); box.innerHTML = '';
     var opc = [
@@ -1764,7 +1897,7 @@
   // ---------------- botões ----------------
   function escolherFerramenta(f) {
     if (f === 'importar' || f === 'importarPerfil') { E.modoImport = f === 'importar' ? 'planta' : 'perfil'; $('arqPlanta').click(); return; }
-    E.ferramenta = f; E.poligono = null; E.desenho = null;
+    E.ferramenta = f; E.poligono = null; E.desenho = null; E.marca = null;
     Array.prototype.forEach.call($('ferramentas').querySelectorAll('button'), function (b) { b.classList.toggle('ativo', b.dataset.f === f); });
     $('dica').textContent = DICAS[f] || ''; E._dica = null;
     tela.style.cursor = f === 'selecionar' ? 'default' : 'crosshair';
@@ -1792,6 +1925,7 @@
 
   function iniciar() {
     montarFerramentas();
+    montarPainelDesenho();
     var s = $('selCenario');
     Object.keys(Cenarios.lista).forEach(function (k) { s.appendChild(el('option', { value: k, texto: Cenarios.lista[k].nome })); });
     s.value = 'karman';
