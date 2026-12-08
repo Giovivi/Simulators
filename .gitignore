@@ -17,6 +17,9 @@ npm-debug.log*
 *.csv
 saidas/
 
+# Capturas de tela soltas na raiz (testes de interface)
+/*.png
+
 # Configuração local do Claude Code
 .claude/settings.local.json
 

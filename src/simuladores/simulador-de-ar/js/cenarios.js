@@ -20,7 +20,6 @@ var Cenarios = (function () {
   function parede(x1, y1, x2, y2, esp, extra) { var e = { tipo: 'parede', x1: x1, y1: y1, x2: x2, y2: y2, esp: esp || 0.15 }; for (var k in extra) e[k] = extra[k]; return e; }
   function poli(pts, extra) { var e = { tipo: 'poligono', pts: pts }; for (var k in extra) e[k] = extra[k]; return e; }
   function bezier(a, c, b, n) { var p = []; for (var i = 0; i <= n; i++) { var t = i / n, u = 1 - t; p.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]); } return p; }
-  function arco(cx, cy, rx, ry, a0, a1, n) { var p = []; for (var i = 0; i <= n; i++) { var a = (a0 + (a1 - a0) * i / n) * Math.PI / 180; p.push([cx + rx * Math.cos(a), cy - ry * Math.sin(a)]); } return p; }
 
   // perfis de carro próprios (x da frente para trás, y de cima para baixo), comprimento ~4,1 m, altura 1,2 m
   function perfilCarro(tipo) {
@@ -115,6 +114,6 @@ var Cenarios = (function () {
     tunel3: { nome: 'Túnel de vento: perfil de carro 3 (fastback com corte)', criar: function () { return tunel('C'); } },
     vazio: { nome: 'Domínio vazio', criar: function () { return { cfg: base({ largura: 4, altura: 2 }), elementos: [] }; } }
   };
-  return { lista: lista, fonte: fonte, abertura: abertura, parede: parede, tunel: tunel, perfilCarro: perfilCarro };
+  return { lista: lista, tunel: tunel };
 })();
 if (typeof module !== 'undefined') module.exports = Cenarios;
