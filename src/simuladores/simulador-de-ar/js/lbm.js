@@ -35,7 +35,16 @@ var LBM = (function () {
     this.dono = new Int16Array(N).fill(-1);  // índice do elemento que ocupa a célula
     this.fu = new Float32Array(N); this.fv = new Float32Array(N); this.fT = new Float32Array(N); // valores impostos (fontes/sólidos aquecidos)
     this.Tfixa = new Uint8Array(N);
-    this.esponja = new Float32Array(N);      // acréscimo de tau junto às aberturas (camada absorvente)          // sólido com temperatura imposta
+    this.esponja = new Float32Array(N);      // acréscimo de tau junto às aberturas (camada absorvente)
+    /* Termos da terceira dimensão (LEIAME, seção 1.2), usados só pelo núcleo com extras (this.extras = true):
+     * arrasto: coeficiente c da perda de carga quadrática F = -rho c |u| u (aberturas e objetos que não ocupam toda a espessura);
+     * fx, fy: força de corpo adicional (efeito chaminé através das aberturas, vista de planta);
+     * fonteT: fonte de calor no ar, em kelvin por passo (paredes, piso, teto e objetos com massa térmica e potência). */
+    this.arrasto = new Float32Array(N);
+    // fracaoT: fração aberta da célula para a difusão de calor (1 = toda; vãos parciais e objetos parciais < 1)
+    this.fracaoT = new Float32Array(N).fill(1);
+    this.fx = new Float32Array(N); this.fy = new Float32Array(N); this.fonteT = new Float32Array(N);
+    this.extras = false;
     this.puxa = new Int32Array(9 * N);
     // fração q do link entre o centro da célula de fluido e a parede (0 < q <= 1), por direção de chegada;
     // 0 = posição desconhecida, usa o bounce-back no meio do link (equivale a q = 1/2)
@@ -45,6 +54,7 @@ var LBM = (function () {
     this.lambdaTRT = 0.25; this.gBeta = 0; // g*beta em unidades de rede (força por kelvin), positivo = empuxo para cima
     this.termico = true;
     this.forcas = new Float64Array(2 * 512); // força acumulada por elemento (troca de momento)
+    this.fluxo = new Float64Array(512);      // massa acumulada que entra pelas células de abertura de cada elemento (unidades de rede)
     this.passos = 0; this.instavel = false;
     /* Limitador de velocidade: se |u|^2 passar de U2_MAX na colisão, u é reescalado para |u|^2 = U2_MAX.
      * corte[i] guarda o número do último passo em que a célula i foi limitada (0 = nunca);
@@ -101,16 +111,21 @@ var LBM = (function () {
    *                      q >= 1/2: f_k = f*_opp(x_f)/(2q) + (1 - 1/(2q)) f*_k(x_f)
    *                      sem q (qParede = 0): f_k = f*_opp(x_f), bounce-back no meio do link
    *   fonte (tipo 2):    bounce-back com parede em movimento (Ladd)  f_k = f_opp + 6 w_k rho0 (e_k . u_w)
-   *   abertura (tipo 3): anti-bounce-back de pressão  f_k = -f_opp + 2 w_k rho_w [1 + 4,5 (e_k.u)^2 - 1,5 u^2], rho_w = 1
+   *   abertura (tipo 3): anti-bounce-back de pressão  f_k = -f_opp + 2 w_k rho_w [1 + 4,5 (e_k.u)^2 - 1,5 u^2], rho_w = 1 + fu
+   *                      (fu = desvio de densidade imposto: vento e efeito chaminé; 0 = pressão de referência)
    *   Como w_k = w_opp, as regras valem iguais para o desvio f~, exceto o anti-bounce-back, que vira
-   *   f~_k = -f~_opp + 2 w_k [4,5 (e_k.u)^2 - 1,5 u^2]. A troca de momento soma de volta w_k (em 64 bits).
+   *   f~_k = -f~_opp + 2 w_k [fu + (1 + fu)(4,5 (e_k.u)^2 - 1,5 u^2)]. A troca de momento soma de volta w_k (em 64 bits).
    *   borda livre:      reflexão especular (sem atrito), para simular campo aberto
    * Temperatura (D2Q5): parede isolada = bounce-back; parede ou fonte com temperatura = anti-bounce-back
-   * (Dirichlet); abertura = equilíbrio local (gradiente nulo aproximado). */
-  function gerarNucleo() {
+   * (Dirichlet); abertura = fluxo só advectivo, g_k = g_opp + (e_k.u) T_up, com T_up = temperatura externa fT quando o ar
+   * entra (e_k.u > 0) e a da própria célula quando sai: o fluxo pelo link é u_n T_up, sem difusão pela abertura.
+   * Com extras = true o núcleo também aplica a perda de carga quadrática (implícita), a força fx, fy e a fonte
+   * de calor; sem extras, o código gerado é o mesmo de antes desses termos. */
+  function gerarNucleo(extras) {
     var L = [], k;
-    L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,QP=s.qParede,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas;');
-    L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false,CO=s.corte,pc=s.passos+1,nc=0;');
+    L.push('var N=s.N,ESP=s.esponja,f=s.f,g=s.f2,h=s.h,hn=s.h2,tipo=s.tipo,P=s.puxa,QP=s.qParede,dono=s.dono,rho=s.rho,UX=s.ux,UY=s.uy,TT=s.T,FU=s.fu,FV=s.fv,FT=s.fT,Tfixa=s.Tfixa,forcas=s.forcas,fluxo=s.fluxo;');
+    if (extras) L.push('var ARR=s.arrasto,FXE=s.fx,FYE=s.fy,STT=s.fonteT,FTR=s.fracaoT,tT5=s.tauT-0.5;');
+  L.push('var tau0=s.tau0,les=s.les,cs2c=18*Math.SQRT2*s.cs*s.cs,lam=s.lambdaTRT,omT=1/s.tauT,termico=s.termico,gb=s.gBeta,instavel=false,CO=s.corte,pc=s.passos+1,nc=0;');
     L.push('var omP0=1/tau0,omM0=1/(lam/(tau0-0.5)+0.5);');
     L.push('for(var i=0;i<N;i++){var t=tipo[i];');
     L.push('if(t!==0){if(t===2){UX[i]=FU[i]*rampa;UY[i]=FV[i]*rampa;rho[i]=1;TT[i]=FT[i];}continue;}');
@@ -129,7 +144,7 @@ var LBM = (function () {
         // troca de momento no link: o corpo recebe -e_k (f*_opp + f_k), com os w de volta (f guarda o desvio)
         'd=dono[sv];if(d>=0){forcas[2*d]-=' + EX[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');forcas[2*d+1]-=' + EY[k] + '*(fo+f' + k + '+' + (2 * W[o]) + ');}}' +
         'else if(ts===2)f' + k + '=fo+' + (6 * W[k]) + '*(' + euf + ')*rampa;' +
-        'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(4.5*eb*eb-1.5*uw2);}}}}');
+        'else{eb=' + eus + ';f' + k + '=-fo+' + (2 * W[k]) + '*(FU[sv]+(1+FU[sv])*(4.5*eb*eb-1.5*uw2));d=dono[sv];if(d>=0)fluxo[d]+=f' + k + '-fo;}}}}');
     }
     L.push('var dr=f0+f1+f2+f3+f4+f5+f6+f7+f8,r=1+dr;var jx=f1-f3+f5-f6-f7+f8;var jy=f2-f4+f5+f6-f7-f8;');
     L.push('if(!(r>0.3&&r<3)){instavel=true;r=1;dr=0;}');
@@ -140,12 +155,19 @@ var LBM = (function () {
       if (k === 0) { L.push('h0=h[i];'); continue; }
       var eut = (EX[k] ? (EX[k] > 0 ? '+uw' : '-uw') : '') + (EY[k] ? (EY[k] > 0 ? '+vw' : '-vw') : '');
       L.push('p=P[' + k + '*N+i];if(p>=0)h' + k + '=h[' + k + '*N+p];else if(p===-1)h' + k + '=h[' + o2 + '*N+i];else if(-p-2>=N)h' + k + '=h[(-p-2-N)*N+i];else{sv=-p-2;ts=tipo[sv];' +
-        'if(ts===3)h' + k + '=' + TW[k] + '*Ti*(1+3*(' + eut + '));' +
+        'if(ts===3){eb=' + eut + ';h' + k + '=h[' + o2 + '*N+i]+eb*(eb>0?FT[sv]:Ti);}' +
         'else if(ts===2||Tfixa[sv])h' + k + '=-h[' + o2 + '*N+i]+' + (2 * TW[k]) + '*FT[sv];' +
         'else h' + k + '=h[' + o2 + '*N+i];}');
     }
     L.push('Ti=h0+h1+h2+h3+h4;}');
-    L.push('var Fy=termico?-gb*Ti:0;var u=jx/r,v=(jy+0.5*Fy)/r;');
+    if (!extras) L.push('var Fy=termico?-gb*Ti:0;var u=jx/r,v=(jy+0.5*Fy)/r;');
+  else {
+    /* Perda de carga quadrática F_d = -rho c |u| u, tratada de forma implícita como em Guo e Zhao (2002):
+     * u = v* - (c/2)|u| u, com v* = (j + F/2)/rho das demais forças, dá |u| = (sqrt(1 + 2 c |v*|) - 1)/c,
+     * estável para qualquer c (mesmo as frestas, com c da ordem de 1e6). */
+    L.push('var Fx=FXE[i],Fy=(termico?-gb*Ti:0)+FYE[i];var u=(jx+0.5*Fx)/r,v=(jy+0.5*Fy)/r;');
+    L.push('var ca=ARR[i];if(ca>0){var vm=Math.sqrt(u*u+v*v);if(vm>0){var fa=2/(1+Math.sqrt(1+2*ca*vm));u*=fa;v*=fa;var cr=r*ca*vm*fa;Fx-=cr*u;Fy-=cr*v;}}');
+  }
     // limitador de segurança (Mach de rede ~0,6): a colisão deixa de conservar quantidade de movimento na célula
     L.push('var uu=u*u+v*v;if(uu>' + U2_MAX + '){var sc=Math.sqrt(' + U2_MAX + '/uu);u*=sc;v*=sc;uu=' + U2_MAX + ';nc++;CO[i]=pc;}');
     L.push('rho[i]=r;UX[i]=u;UY[i]=v;TT[i]=Ti;var eu;');
@@ -163,6 +185,7 @@ var LBM = (function () {
     // ímpar (3 e_y F_y) é multiplicada por (1 - omega-/2) e a parte par (-3 v + 9 (e.u) e_y) F_y por
     // (1 - omega+/2); assim a força entra inteira no momento, qualquer que seja omega- (Krüger et al.,
     // 2017, cap. 6 e 10). Usar omega+ nas duas partes reduziria a força pelo fator 1 + (omega- - omega+)/2.
+    if (!extras) {
     L.push('var cP=Fy!==0?(1-0.5*omP)*Fy:0,cM=Fy!==0?(1-0.5*omM)*Fy:0;');
     // k = 0 também recebe a parte par (-3 v F_y w_0); sem ela, a soma dos termos de força não é nula e
     // a massa cresce a cada passo onde há empuxo
@@ -173,24 +196,40 @@ var LBM = (function () {
       var Sk = '+' + W[k] + '*(' + (ey ? 'cM*' + (3 * ey) + '+' : '') + 'cP*(-3*v' + (ey ? '+9*(' + eu3 + ')*' + ey : '') + '))';
       L.push('g[' + k + '*N+i]=f' + k + '-omP*(0.5*(f' + k + '+f' + o3 + ')-0.5*(e' + k + '+e' + o3 + '))-omM*(0.5*(f' + k + '-f' + o3 + ')-0.5*(e' + k + '-e' + o3 + '))' + Sk + ';');
     }
+    } else {
+      // termo de Guo com as duas componentes: w_k [3 (e.F)(1 - w-/2) + (9 (e.u)(e.F) - 3 u.F)(1 - w+/2)]
+      L.push('var aP=1-0.5*omP,aM=1-0.5*omM,pX=aP*Fx,pY=aP*Fy,mX=aM*Fx,mY=aM*Fy,uF=u*pX+v*pY;');
+      L.push('g[i]=f0-omP*(f0-e0)-' + (3 * W[0]) + '*uF;');
+      for (k = 1; k < 9; k++) {
+        var o4 = OPP[k], ex4 = EX[k], ey4 = EY[k];
+        var eu4 = (ex4 ? (ex4 > 0 ? '+u' : '-u') : '') + (ey4 ? (ey4 > 0 ? '+v' : '-v') : '');
+        var eM = (ex4 ? (ex4 > 0 ? '+mX' : '-mX') : '') + (ey4 ? (ey4 > 0 ? '+mY' : '-mY') : '');
+        var eP = (ex4 ? (ex4 > 0 ? '+pX' : '-pX') : '') + (ey4 ? (ey4 > 0 ? '+pY' : '-pY') : '');
+        var Sk4 = '+' + W[k] + '*(3*(' + eM + ')+9*(' + eu4 + ')*(' + eP + ')-3*uF)';
+        L.push('g[' + k + '*N+i]=f' + k + '-omP*(0.5*(f' + k + '+f' + o4 + ')-0.5*(e' + k + '+e' + o4 + '))-omM*(0.5*(f' + k + '-f' + o4 + ')-0.5*(e' + k + '-e' + o4 + '))' + Sk4 + ';');
+      }
+    }
     L.push('if(termico){var a3=3*' + TW[1] + '*Ti;var c0=' + TW[0] + '*Ti,c1=' + TW[1] + '*Ti;');
-    L.push('hn[i]=h0-omT*(h0-c0);hn[N+i]=h1-omT*(h1-c1-a3*u);hn[2*N+i]=h2-omT*(h2-c1-a3*v);hn[3*N+i]=h3-omT*(h3-c1+a3*u);hn[4*N+i]=h4-omT*(h4-c1+a3*v);}');
+    if (!extras) L.push('hn[i]=h0-omT*(h0-c0);hn[N+i]=h1-omT*(h1-c1-a3*u);hn[2*N+i]=h2-omT*(h2-c1-a3*v);hn[3*N+i]=h3-omT*(h3-c1+a3*u);hn[4*N+i]=h4-omT*(h4-c1+a3*v);}');
+    // fonte de calor S (kelvin por passo) repartida pelos pesos: h_k += w_k S (Krüger et al., 2017, cap. 8)
+    // difusão reduzida na fração fechada da célula: alfa_i = fracaoT alfa, isto é, tau_T,i = 1/2 + fracaoT (tau_T - 1/2)
+    else L.push('var omTi=FTR[i]<1?1/(0.5+FTR[i]*tT5):omT;var sT=STT[i],s0=' + TW[0] + '*sT,s1=' + TW[1] + '*sT;hn[i]=h0-omTi*(h0-c0)+s0;hn[N+i]=h1-omTi*(h1-c1-a3*u)+s1;hn[2*N+i]=h2-omTi*(h2-c1-a3*v)+s1;hn[3*N+i]=h3-omTi*(h3-c1+a3*u)+s1;hn[4*N+i]=h4-omTi*(h4-c1+a3*v)+s1;}');
     L.push('}');
     L.push('s.cortesPasso=nc;');
     L.push('return instavel;');
     return new Function('s', 'rampa', L.join('\n'));
   }
-  var nucleo = gerarNucleo();
+  var nucleo = gerarNucleo(false), nucleoExtras = gerarNucleo(true);
 
   Solver.prototype.passo = function (rampa) {
-    var inst = nucleo(this, rampa);
+    var inst = (this.extras ? nucleoExtras : nucleo)(this, rampa);
     var f = this.f; this.f = this.f2; this.f2 = f;
     if (this.termico) { var h = this.h; this.h = this.h2; this.h2 = h; }
     this.passos++;
     if (inst) this.instavel = true;
   };
 
-  Solver.prototype.zerarForcas = function () { this.forcas.fill(0); };
+  Solver.prototype.zerarForcas = function () { this.forcas.fill(0); this.fluxo.fill(0); };
 
   return { Solver: Solver, EX: EX, EY: EY, OPP: OPP, U2_MAX: U2_MAX, FLUIDO: FLUIDO, SOLIDO: SOLIDO, FONTE: FONTE, ABERTURA: ABERTURA };
 })();

@@ -10,6 +10,7 @@
 var caminho = require('path').join(__dirname, '..', 'js');
 global.LBM = require(caminho + '/lbm.js');
 global.Cena = require(caminho + '/cena.js');
+global.Termica = require(caminho + '/termica.js');
 var Motor = require(caminho + '/motor.js');
 var Cenarios = require(caminho + '/cenarios.js');
 var QUADROS = +(process.argv[2] || 30), PASSOS = +(process.argv[3] || 4);
@@ -19,7 +20,7 @@ function clonar(o) { return JSON.parse(JSON.stringify(o)); }
 
 // caminho direto: cópia fiel do laço que ficava em app.js
 function direto(c) {
-  var cfg = c.cfg, els = c.elementos, esc, sol, tempo = 0, rampa, saida = [];
+  var cfg = c.cfg, els = c.elementos, esc, sol, tempo = 0, rampa, saida = [], tm = null;
   function reconstruir(reiniciar) {
     var e2 = Cena.escalas(cfg, els, cfg.fatorU), i, k;
     if (!sol || reiniciar) {
@@ -38,6 +39,10 @@ function direto(c) {
     sol.tau0 = e2.tau; sol.tauT = e2.tauT; sol.les = !!cfg.les; sol.cs = cfg.cs || 0.18; sol.termico = !!cfg.termico; sol.gBeta = cfg.gravidade && cfg.termico ? e2.gBeta : 0;
     esc = e2; rampa = Cena.passosRampa(sol);
     Cena.rasterizar(sol, els, esc, cfg);
+    // térmica e terceira dimensão (js/termica.js), na mesma ordem do motor
+    sol.extras = !!(sol.termica && sol.termica.ativo); sol.fx.fill(0); sol.fy.fill(0); sol.fonteT.fill(0);
+    if (reiniciar) tm = null;
+    if (sol.extras) { tm = new Termica.Estado(sol.termica, tm); Termica.atualizar(tm, sol, 0, Math.min(1, sol.passos / rampa)); } else tm = null;
   }
   reconstruir(true);
   for (var q = 0; q < QUADROS; q++) {
@@ -46,6 +51,7 @@ function direto(c) {
     for (var n = 0; n < PASSOS; n++) {
       Cena.atualizarFontes(sol, els, esc, tempo);
       sol.passo(Math.min(1, sol.passos / rampa));
+      if (tm && sol.passos % tm.p.K === 0) Termica.atualizar(tm, sol, tm.p.K * esc.dt, Math.min(1, sol.passos / rampa));
       tempo += esc.dt;
       if (sol.instavel) break;
     }

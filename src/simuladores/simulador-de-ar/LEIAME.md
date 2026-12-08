@@ -6,7 +6,9 @@ Com ele dá para:
 
 - desenhar saídas de ar em qualquer lugar e direção, com velocidade, temperatura, formato (jato ou difuso), perfil, rajadas e turbulência próprios;
 - desenhar aberturas por onde o ar sai, paredes, vãos de porta e janela, círculos, retângulos giráveis e arredondados, polígonos e formas à mão livre;
-- abrir e fechar portas, janelas e saídas de ar;
+- abrir e fechar portas, janelas e saídas de ar, com fresta sob a porta fechada;
+- tratar a cena como um corte de um mundo 3D: pé-direito na planta ou profundidade no corte, altura e peitoril de janelas, objetos mais baixos que o teto, efeito chaminé e pressão do vento nas aberturas (seção 1.2);
+- dar massa térmica a paredes, lajes e objetos e potência a pessoas e aparelhos (seção 1.3);
 - ajustar a largura e a altura do domínio em metros, mantendo os objetos ou escalando a cena inteira, com réguas em metros nas bordas da visualização e a posição do cursor;
 - importar a planta feita no AutoCAD (arquivo DXF) ou num programa de desenho vetorial (SVG), em escala real, escolhendo quais camadas viram paredes;
 - desenhar com medidas em metros (comprimento e ângulo do traço, raio, largura e altura) e encaixe na grade da régua e em pontas, cantos e arestas de outros objetos, e digitar a posição de cada objeto;
@@ -21,7 +23,8 @@ Com ele dá para:
 |---|---|
 | `index.html`, `estilo.css` | página e estilo |
 | `js/lbm.js` | núcleo numérico: D2Q9 com colisão TRT, LES de Smagorinsky, temperatura em D2Q5, empuxo e contornos |
-| `js/cena.js` | elementos da cena em metros, conversão de unidades e rasterização na grade |
+| `js/cena.js` | elementos da cena em metros, conversão de unidades, rasterização na grade e faixa de cada elemento na terceira dimensão |
+| `js/termica.js` | massa térmica de paredes, lajes e objetos, cargas internas de calor, efeito chaminé e vento nas aberturas (seções 1.2 e 1.3) |
 | `js/motor.js` | motor de cálculo: guarda o estado do LBM, avança os passos e devolve os campos à interface |
 | `js/trabalhador.js` | Web Worker que roda o motor fora da linha de execução da interface |
 | `js/execucao.js` | cria o Worker ou, se não for possível, roda o motor na própria página |
@@ -41,6 +44,7 @@ Com ele dá para:
 | `validacao/dxf.js` | confere a leitura de DXF (unidades, camadas, blocos, arcos) e a conversão em sólidos; roda no CI |
 | `exemplos/planta-exemplo.dxf` | planta pequena em DXF para testar a importação (gerada por `validacao/dxf.js`) |
 | `validacao/resolucao.js` | confere a análise do que a grade enxerga (seção 2.9) em casos com resposta conhecida |
+| `validacao/terceira-dimensao.js` | confere fresta, efeito chaminé, troca com a laje e balanço de energia (seção 4.4); roda no CI |
 
 ## 1. Modelo físico
 
@@ -72,9 +76,98 @@ com $T_r = 273$ K, $\mu_0 = 1{,}716\times10^{-5}$ Pa·s, $S_\mu = 111$ K, $k_0 =
 
 As propriedades são avaliadas uma vez, em $T_0$, e valem para todo o domínio. A variação de $\nu$ e $\alpha$ com a temperatura local, dentro de um jato frio, por exemplo, é desprezada, o que é coerente com a aproximação de Boussinesq (Gray e Giorgini, 1976). O painel de grandezas mostra $\beta\,\max|T - T_0|$, a maior variação relativa de densidade, e a destaca acima de 0,1 (cerca de 30 K de diferença em relação ao ambiente). Para o ar, Gray e Giorgini (1976) estimam que o erro da aproximação chega a cerca de 10 % com diferenças dessa ordem.
 
-No mapa de temperatura, a escala de cores vai da menor à maior temperatura imposta (ar inicial, saídas de ar e superfícies). Como não há fontes de calor no interior do ar, a temperatura fica entre esses extremos (princípio do máximo da equação de advecção-difusão), e as cores mantêm o mesmo significado ao longo da simulação.
+No mapa de temperatura, a escala de cores vai da menor à maior temperatura imposta (ar inicial, ar de fora, superfícies e saídas de ar). Sem fontes de calor no interior do ar, a temperatura fica entre esses extremos (princípio do máximo da equação de advecção-difusão), e as cores mantêm o mesmo significado ao longo da simulação. Com objetos que têm potência (seção 1.3) esse limite não existe, e a escala acompanha os valores do campo. As paredes com material aparecem na cor da própria temperatura.
 
 Se o cenário ou a pessoa definir outro fluido na seção "Avançado" (outra viscosidade ou outro Reynolds), mudar $T_0$ não altera esse fluido, e o painel avisa que as propriedades em uso não são as do ar naquela temperatura.
+
+### 1.2 Terceira dimensão
+
+O mundo simulado é 3D; a tela mostra um plano. Na seção "Ambiente", em "Terceira dimensão", a cena pode ser:
+
+- **2D ideal**: tudo se estende sem fim para fora do plano. É o caso dos problemas de referência (cilindro em canal, cavidade aquecida, túnel de vento).
+- **Planta** (vista de cima): a terceira dimensão é a altura, com extensão $H$ igual ao pé-direito. A gravidade é perpendicular ao plano.
+- **Corte** (vista de lado): a terceira dimensão é a profundidade do cômodo, com extensão $H$. A gravidade age no plano.
+
+Na planta e no corte, o campo calculado é a **média do escoamento ao longo da terceira dimensão**, $\bar{\mathbf u}(x,y) = \frac1H\int_0^H \mathbf u\,dz$, a mesma ideia dos modelos promediados na profundidade (de águas rasas) e dos modelos de zonas de ventilação (Etheridge e Sandberg, 1996). A vazão que atravessa uma linha do plano é $Q = H\int \bar{\mathbf u}\cdot\mathbf n\,ds$, e a energia de uma célula é $\rho c_p\,\Delta x^2 H\,\bar T$. Cada elemento ocupa (sólidos) ou deixa aberta (vãos, aberturas e saídas de ar) uma faixa $[z_0, z_1]$ da terceira dimensão: na planta, a altura acima do piso; no corte, a posição na profundidade a partir da face da frente. A fração ocupada é $\phi = (z_1 - z_0)/H$.
+
+**Aberturas parciais.** Uma janela com peitoril, vista de cima, não é uma fresta do piso ao teto: só a fração $\phi$ da altura está aberta. Para o escoamento médio, é como uma placa com um orifício de fração livre $\phi$ num duto de altura $H$. A perda de carga de um orifício de parede delgada, referida à velocidade média na seção inteira, é (Idelchik, 2008, cap. 4)
+
+$$\Delta p = \zeta\,\frac{\rho\bar u^2}{2},\qquad \zeta(\phi) = \frac{\big(1 + 0{,}707\sqrt{1-\phi} - \phi\big)^2}{\phi^2},$$
+
+que vai a zero com $\phi = 1$ e equivale à expansão de Borda-Carnot a partir de uma veia contraída com coeficiente de contração $1/(1 + 0{,}707\sqrt{1-\phi})$. Para frestas ($\phi \to 0$), a vazão pela abertura fica $Q = C_d A\sqrt{2\Delta p/\rho}$ com $C_d \approx 0{,}59$, o valor usual de aberturas de bordas vivas (Etheridge e Sandberg, 1996; ASHRAE, 2021, cap. 16). No cálculo, a perda é uma força de arrasto quadrática $\mathbf F = -\rho c|\mathbf u|\mathbf u$ nas $n$ células da espessura do vão, com $c = \zeta/(2n)$ em unidades de rede, de modo que a soma ao longo do vão dá $\zeta\rho\bar u^2/2$. Na abertura para fora, a faixa tem duas células em volta das células da abertura (vizinhança de 8, para que todo caminho do ar atravesse duas células da faixa); como essa faixa contorna as pontas, $c$ é corrigido pelo quadrado da razão entre a largura da faixa e o comprimento da abertura. A força é tratada de forma implícita, como em modelos de meio poroso no LBM (Guo e Zhao, 2002): com $\mathbf v^* = (\mathbf j + \mathbf F_{outras}/2)/\rho$, a velocidade é $\mathbf u = 2\mathbf v^*/(1 + \sqrt{1 + 2c|\mathbf v^*|})$, estável mesmo nas frestas, em que $c$ chega a $10^5$. A força entra no termo de Guo com as duas componentes.
+
+**Porta fechada com fresta.** Um vão ou uma abertura fechados continuam abertos na fresta junto à base, de altura `fresta` (na planta). Uma porta comum tem cerca de 1 a 2 cm sob a folha. A vazão pela fresta depende da diferença de pressão entre os dois lados, que inclui o vento e o efeito chaminé (abaixo).
+
+**Objetos parciais.** Um objeto mais baixo que o teto (cama, mesa, pessoa) não bloqueia o ar na planta: o ar passa por cima. As células do objeto continuam sendo ar, com a perda de carga do orifício que sobra, $\zeta(1 - \phi)$, repartida pelas $n = D_h/\Delta x$ células, em que $D_h = 4A/P$ é o diâmetro hidráulico da forma do objeto no plano. No corte, o mesmo vale para um objeto mais estreito que a profundidade da sala, que deixa o ar passar ao lado. É uma estimativa da ordem de grandeza da obstrução; a perda real depende da forma 3D. Os objetos da biblioteca (`js/objetos.js`, quando presente) informam a fração ocupada ponto a ponto. O volume do objeto não é descontado do ar.
+
+**Saídas de ar parciais.** A velocidade imposta por uma saída de ar é a média na espessura, $\phi U$, de modo que a vazão é a da saída real, $U$ vezes a sua área.
+
+**Difusão pelas aberturas parciais.** A difusividade efetiva do ar no LBM é maior que a molecular quando $\tau_T$ fica no mínimo (seção 3). Para que essa difusão não troque calor através de uma porta fechada como se ela estivesse aberta, nas células de vãos e objetos parciais a difusividade é multiplicada pela fração aberta: $\tau_{T,i} = \tfrac12 + \phi_{livre}(\tau_T - \tfrac12)$. Nas aberturas para fora, o contorno da temperatura é só advectivo (seção 2.5).
+
+**Efeito chaminé.** Na planta, a gravidade não aparece no plano, mas a pressão do ar muda com a altura: $p(z) = \bar p - \rho g(z - H/2)$, em que $\bar p$ é a pressão média na altura, que o cálculo resolve. Entre dois ambientes de densidades diferentes, a diferença de pressão na altura $z_c$ do centro de uma abertura é, além da diferença de $\bar p$,
+
+$$\Delta p_{ch} = p_B(z_c) - p_A(z_c) = \rho_0\,g\,\beta\,(T_B - T_A)\Big(z_c - \frac H2\Big),$$
+
+com $\beta = 1/T_0$ (aproximação de Boussinesq). Com o cômodo mais quente que o lado de fora, o ar frio entra pelas aberturas baixas e o quente sai pelas altas (ASHRAE, 2021, cap. 16; Etheridge e Sandberg, 1996). No vão entre dois cômodos, $\Delta p_{ch}$ entra como força de corpo nas células do vão; na abertura para fora, como pressão imposta. $T_A$ e $T_B$ são as temperaturas médias de cada cômodo (zona de ar ligada sem passar por um vão), não só do ar junto à abertura, que é o primeiro a mudar quando o ar de fora entra. No corte com gravidade, o efeito chaminé já está no plano; a abertura para fora recebe a pressão hidrostática da coluna de ar de fora, $\rho_0 g\beta(T_{fora} - T_0)z$, em relação à de referência.
+
+**Troca bidirecional por aberturas altas.** Por uma abertura alta entre ambientes de temperaturas diferentes, o ar quente passa por cima num sentido e o frio por baixo no outro, mesmo sem vazão líquida. A média na altura não representa esse par de correntes. Para não perder o calor trocado, nas aberturas com mais de 20 cm de altura (na planta) ele é acrescentado como fonte de calor dos dois lados, com a vazão de troca $Q = \tfrac{C_d}{3}\,W h\sqrt{g\beta|\Delta T|h}$ (Linden, 1999), $C_d = 0{,}6$, $W$ a largura e $h$ a altura da abertura.
+
+**Vento.** Uma abertura para fora recebe a pressão do vento $p = C_p\,\rho U^2/2$, em que $U$ é o vento de referência do Ambiente e $C_p$ é o coeficiente de pressão da fachada (na seleção, "Lado de fora"). Valores típicos para prédios baixos: +0,5 a +0,8 a barlavento, -0,3 a -0,5 a sotavento e cerca de -0,6 nas laterais (ASHRAE, 2021, cap. 24). Assim, a vazão de ventilação resulta do equilíbrio entre a diferença de pressão e as resistências das janelas, da porta e das frestas em série, como no vento real. Antes, a janela soprava uma velocidade imposta, o que dava vazão alta demais. Saídas de ar continuam impondo velocidade, o que é correto para ventiladores e insufladores.
+
+**Medida.** O painel mostra a vazão de cada vão e abertura selecionados, em m³/h, em toda a altura. Na abertura, ela vem da massa que atravessa os links da própria abertura no núcleo; no vão, da velocidade média sobre o traço.
+
+**Atrito no piso e no teto.** A tensão nas superfícies fora do plano, $\tau_w = C_f\rho\bar u^2/2$ em cada uma, dá uma perda $\Delta p/(\rho\bar u^2/2) = 2C_f L/H$ ao longo de um comprimento $L$. Com $C_f \approx 0{,}005$, num cômodo de 5 m e pé-direito de 2,7 m, isso é cerca de 0,02, desprezível diante das perdas nas aberturas, e não foi incluído.
+
+### 1.3 Massa térmica e cargas internas
+
+Paredes, lajes e objetos guardam calor e o trocam com o ar. Num quarto real, a laje e as paredes têm dezenas de vezes a capacidade térmica do ar (10 cm de concreto: $\rho c\,e \approx 2\times10^5$ J/(m² K); coluna de ar de 2,7 m: $3{,}3\times10^3$ J/(m² K)), por isso o ar volta para perto da temperatura das superfícies depois de uma ventilação rápida. O módulo `js/termica.js` cuida disso, atualizado a cada $K$ passos do LBM (intervalo $\Delta t_S \approx 0{,}25$ s, muito menor que as escalas de tempo térmicas, de minutos a horas). Entre duas atualizações, as trocas ficam constantes; a energia que sai de um lado entra exatamente no outro.
+
+**Materiais** (Incropera et al., 2007, Tabelas A.1 e A.3; corpo humano: ASHRAE, 2021, cap. 9):
+
+| Material | $\rho$ (kg/m³) | $c_p$ (J/(kg K)) | $k$ (W/(m K)) |
+|---|---|---|---|
+| concreto | 2300 | 880 | 1,4 |
+| tijolo comum | 1920 | 835 | 0,72 |
+| gesso | 800 | 1090 | 0,17 |
+| madeira macia | 510 | 1380 | 0,12 |
+| vidro | 2500 | 750 | 1,4 |
+| espuma, colchão | 70 | 1045 | 0,026 |
+| corpo humano | 1000 | 3490 | 0,5 |
+| alumínio | 2702 | 903 | 237 |
+| aço carbono | 7854 | 434 | 60,5 |
+| eletrônico (estimativa) | 1500 | 1000 | 1 |
+
+**Convecção.** O fluxo entre uma superfície e o ar vizinho é $q = h(T_s - T_{ar})$. A camada limite não é resolvida na grade, então $h$ vem de correlação: para superfícies internas com ar parado, a ISO 6946 (2017, anexo C) dá 2,5 W/(m² K) com fluxo horizontal (paredes verticais), 5,0 com fluxo para cima e 0,7 para baixo (piso mais quente que o ar ou teto mais frio, e o inverso). Com o ar em movimento soma-se $4v$, com $v$ a velocidade local em m/s, a mesma dependência que a norma usa na face externa ($h_{ce} = 4 + 4v$). É uma aproximação de convecção mista. Do lado de fora de paredes externas, $R_{se} = 0{,}04$ m² K/W ($h = 25$). Em série com $h$ entra a resistência de meia célula (ou de meio nó) do sólido. Não há radiação entre superfícies: o calor que, num quarto real, vai de uma superfície a outra por radiação aqui passa pelo ar.
+
+**Paredes desenhadas com material.** Um sólido que ocupa toda a espessura e tem material conduz calor por dentro, em 2D nas próprias células da grade, com diferenças finitas explícitas ($\partial T/\partial t = \alpha_s\nabla^2T$, condutividade média harmônica entre materiais) e subpassos dentro do limite de estabilidade. As faces em contato com o ar trocam por convecção; as encostadas na borda do domínio trocam com a temperatura de fora, quando ela é definida.
+
+**Superfícies fora do plano e paredes das bordas.** O piso e o teto (planta) ou as paredes da frente e de trás (corte) não aparecem no plano. Cada célula de ar tem embaixo e em cima uma parede 1D, com 6 nós na espessura, do material e da espessura escolhidos em "Superfícies com massa". O lado de fora é isolado (outro pavimento à mesma temperatura) ou a uma temperatura dada. A área por volume de ar é $1/H$. Do mesmo jeito, as bordas fechadas do domínio podem ser paredes externas, com área por volume $1/\Delta x$ nas células encostadas, trocando com o ar de fora.
+
+**Objetos concentrados.** Um objeto parcial (ou um sólido da espessura inteira sem material, mas com potência ou massa) é um único nó de temperatura, com capacidade $mc_p$ (massa dada ou volume vezes densidade), que troca com o ar das células que ocupa (ou das vizinhas) por convecção, numa área de troca dada ou estimada pela base, pelo topo e pela lateral. O nó é atualizado de forma implícita.
+
+**Cargas internas.** A potência de um objeto (pessoa, notebook, aquecedor) vai direto para o ar, repartida pela área de troca, como as cargas internas de calor sensível do cálculo de carga térmica (ASHRAE, 2021, cap. 18). Uma pessoa sentada em trabalho leve libera cerca de 70 W de calor sensível. O corpo humano regula a própria temperatura, então não tem troca passiva além da potência. Um aparelho com ventilação própria também não esquenta até o equilíbrio por convecção natural, que daria temperaturas irreais.
+
+**Acoplamento com o ar.** As trocas entram no transporte de temperatura (D2Q5) como fonte $S$, em kelvin por passo, repartida pelos pesos, $g_k \leftarrow g_k + w_k S$ (Krüger et al., 2017, cap. 8), com $S = P\,\Delta t/(\rho c_p\,\Delta x^2 H)$. Num domínio 2D ideal, $H = 1$ m e a potência é por metro de profundidade.
+
+**Campos dos elementos** (para quem cria objetos, como a biblioteca de objetos):
+
+| Campo | Onde | Significado |
+|---|---|---|
+| `cfg.vista` | cena | `'planta'`, `'corte'` ou ausente (2D ideal) |
+| `cfg.espessura` | cena | extensão $H$ da terceira dimensão (m) |
+| `cfg.Texterna`, `cfg.vento` | cena | temperatura de fora (°C) e vento de referência (m/s) |
+| `cfg.Tsuperficies` | cena | temperatura inicial de paredes, lajes e objetos (°C) |
+| `cfg.faces` | cena | `[face0, face1]`, cada uma `{ material, esp, externa }`; piso e teto na planta |
+| `cfg.paredesBorda` | cena | `{ material, esp }`: bordas fechadas como paredes externas |
+| `z0`, `z1` | qualquer elemento | faixa na terceira dimensão (m); padrão: a espessura inteira |
+| `fresta` | vão, abertura | altura aberta junto à base quando fechado (m) |
+| `cp`, `temp` | abertura | coeficiente de pressão do vento e temperatura do ar de fora |
+| `material` | sólido | chave de `Termica.MATERIAIS` |
+| `potencia` | sólido | calor sensível entregue ao ar (W) |
+| `massa`, `cp` | sólido | massa (kg) e calor específico; sem eles, volume vezes densidade do material |
+| `areaTroca` | sólido | área de troca convectiva (m²); sem ela, estimada |
+| `tempInicial` | sólido | temperatura inicial do objeto concentrado (°C) |
+| `temp` | sólido | superfície com temperatura fixa, como antes; prevalece sobre o material |
 
 ## 2. Método numérico
 
@@ -129,10 +222,11 @@ Todas atuam no link entre uma célula de fluido e a vizinha de contorno. Nas par
 | Parede, obstáculo | bounce-back interpolado (não deslizamento na posição real da superfície) | Bouzidi, Firdaouss e Lallemand (2001) |
 | Parede sem posição conhecida | bounce-back no meio do link: $f_k = f_{\bar k}$ | Ladd (1994); Ziegler (1993) |
 | Saída de ar (fonte) | bounce-back de parede em movimento: $f_k = f_{\bar k} + 6w_k\rho_0\,\mathbf e_k\cdot\mathbf u_w$ | Ladd (1994) |
-| Abertura | anti-bounce-back de pressão: $f_k = -f_{\bar k} + 2w_k\rho_w[1 + \tfrac92(\mathbf e_k\cdot\mathbf u)^2 - \tfrac32\mathbf u^2]$, com $\rho_w = 1$ | Krüger et al. (2017), sec. 5.3 |
+| Abertura | anti-bounce-back de pressão: $f_k = -f_{\bar k} + 2w_k\rho_w[1 + \tfrac92(\mathbf e_k\cdot\mathbf u)^2 - \tfrac32\mathbf u^2]$, com $\rho_w = 1 + 3p_w/(\rho_{ar}u_c^2)$ e $p_w$ a pressão do vento e do efeito chaminé (seção 1.2) | Krüger et al. (2017), sec. 5.3 |
 | Borda livre | reflexão especular (desliza sem atrito), para imitar campo aberto | |
 | Temperatura imposta | anti-bounce-back: $g_k = -g_{\bar k} + 2w_kT_w$ | Krüger et al. (2017), cap. 8 |
-| Parede isolada | bounce-back de $g$ (fluxo de calor nulo) | |
+| Parede isolada | bounce-back de $g$ (fluxo de calor nulo); com material, a troca com a parede entra como fonte de calor (seção 1.3) | |
+| Temperatura na abertura | só advectiva: $g_k = g_{\bar k} + (\mathbf e_k\cdot\mathbf u)\,T_{up}$, com $T_{up}$ a temperatura de fora quando o ar entra e a da célula quando sai; o fluxo pelo link é $u_nT_{up}$, sem difusão | |
 
 Uma saída de ar desenhada no meio do ar funciona como um ventilador fino: empurra o ar de um lado para o outro. Uma saída encostada numa parede funciona como insuflamento. Uma faixa de saída de ar ao longo do chão, na direção do vento, faz o papel de chão móvel (estrada), como no cenário de túnel de vento.
 
@@ -359,15 +453,30 @@ node src/simuladores/simulador-de-ar/validacao/resolucao.js
 
 Ela mostrou que, no cenário da sala, o pé da mesa ficava 2 cm abaixo do tampo, deixando uma fresta de uma célula entre os dois; o pé foi estendido até o tampo.
 
+### 4.4 Terceira dimensão e massa térmica
+
+`validacao/terceira-dimensao.js` compara o modelo das seções 1.2 e 1.3 com resultados conhecidos. Roda no CI, em menos de um minuto:
+
+| Caso | Simulado | Referência | Diferença |
+|---|---|---|---|
+| Fresta de 1 cm sob porta de 0,8 m, $\Delta p = 2{,}4$ Pa (vento) | 33,2 m³/h | 33,8 m³/h, $Q = C_dA\sqrt{2\Delta p/\rho}$, $C_d$ de Idelchik | -1,7 % |
+| Efeito chaminé: frestas de 1 cm junto ao piso e ao teto, 20 K de diferença | 27,9 m³/h | 28,2 m³/h, plano neutro a meia altura | -1,1 % |
+| Ar a 30 °C e laje de concreto a 20 °C: diferença após 120 s | 8,07 K | 8,08 K, $\exp[-t(h_{piso} + h_{teto})/(
+ho c_p H)]$ | -0,2 % |
+| Ar e laje isolados: energia total | conservada | - | $< 10^{-5}$ |
+| Pessoa de 70 W em cômodo isolado: energia acrescentada | $Pt$ | - | 0,02 % |
+| Parede de tijolo com condução e aquecedor de 500 W | $Pt$ | - | 0,04 % |
+
+A vazão de saída no caso do efeito chaminé fica 3 % abaixo da de entrada nos primeiros 20 s, enquanto o cômodo se ajusta. Os resultados das seções 4.1 e 4.2 não mudaram: o núcleo só usa os termos novos (força, arrasto, fonte de calor) quando a cena tem terceira dimensão ou massa térmica.
+
 ## 5. Limitações
 
-1. **2D.** Tudo é um corte do espaço. Uma planta vista de cima ignora o pé-direito e o que acontece acima e abaixo das janelas. O corte de um carro ignora o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
+1. **2D.** O cálculo é feito num plano. Na planta e no corte, a terceira dimensão entra pela média ao longo dela (seção 1.2): perdas de carga das aberturas e dos objetos parciais, efeito chaminé e troca bidirecional por fórmulas da literatura. A estratificação vertical dentro de um cômodo visto de cima (ar quente junto ao teto) e a forma 3D dos jatos não são resolvidas. Os cenários de carro ainda são cortes 2D ideais, que ignoram o ar que passa pelas laterais (ver seção 6.4). Por isso o $C_D$ do túnel de vento mede o arrasto do perfil por metro de largura e não é igual ao $C_D$ 3D publicado pelos fabricantes, que usa a área frontal. Ele serve para comparar formas entre si nas mesmas condições.
 2. **Reynolds.** Em escala de casa ou de carro, o $Re_{sim}$ fica bem abaixo do real (ver seção 3). A turbulência de pequena escala é modelada (LES), não resolvida.
-3. **Geometria.** Plantas DXF entram como linhas com espessura escolhida, não como paredes com a espessura de projeto; polilinhas com largura própria (código 43) e hachuras não viram sólido; elementos `<use>` e textos do SVG são ignorados; referências externas (xrefs) do DXF não são carregadas. A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas detalhes menores que cerca de duas células continuam mal resolvidos. Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
-3. **Geometria.** A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas objetos e frestas com menos de 3 células não são representados (seção 2.9, que os marca na tela). Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
+3. **Geometria.** Plantas DXF entram como linhas com espessura escolhida, não como paredes com a espessura de projeto; polilinhas com largura própria (código 43) e hachuras não viram sólido; elementos `<use>` e textos do SVG são ignorados; referências externas (xrefs) do DXF não são carregadas. A ocupação dos sólidos é decidida pelo centro de cada célula; os contornos curvos corrigem a posição da superfície no escoamento, mas objetos e frestas com menos de 3 células não são representados (seção 2.9, que os marca na tela). Paredes têm no mínimo cerca de 1,5 célula de espessura, para que o ar não vaze pelas diagonais. Saídas de ar, aberturas e o transporte de temperatura nas paredes seguem em degraus.
 4. **Compressibilidade artificial.** O LBM é levemente compressível. Partidas bruscas geram ondas de pressão; por isso as saídas de ar ligam numa rampa de alguns tempos de travessia acústica do domínio.
-5. **Térmica.** Não há radiação, umidade nem condução dentro dos sólidos. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
-6. **Contornos.** Aberturas impõem pressão ambiente. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
+5. **Térmica.** Não há radiação nem umidade. A convecção nas superfícies usa coeficientes de norma (seção 1.3), não a camada limite resolvida. Objetos parciais são um único nó de temperatura. Um sólido com temperatura fixa representa uma superfície mantida naquela temperatura.
+6. **Contornos.** Aberturas impõem a pressão de fora (ambiente, vento e efeito chaminé, seção 1.2), uniforme ao longo da abertura e constante no tempo; não há rajadas nem acoplamento com o escoamento externo em volta do edifício. A camada absorvente muda o escoamento numa faixa de 14 células junto a elas.
 7. **Limitador de velocidade.** Onde o núcleo limita a velocidade (seção 3), a quantidade de movimento não é conservada. Velocidades, pressões e forças nas células marcadas em verde e perto delas não devem ser usadas; reduza a velocidade ou aumente a resolução até o aviso sumir.
 8. **Desempenho.** O cálculo roda na CPU, numa única linha de execução separada da interface (seção 2.7). Grades de 300 a 450 células na largura rodam a algumas centenas de passos por segundo num computador comum, o que nos cenários de sala e de carro dá cerca de 0,1× o tempo real. Metas maiores pedem grade mais grossa (seção 2.8). Em grades maiores a simulação avança mais devagar, mas a interface continua respondendo.
 
@@ -430,23 +539,29 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 ## 7. Referências
 
 - Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
+- ASHRAE (2021). *ASHRAE Handbook: Fundamentals*. Atlanta: ASHRAE. Cap. 9 (conforto térmico), 16 (ventilação e infiltração), 18 (cálculo de carga térmica: calor liberado por pessoas) e 24 (escoamento em volta de edifícios: coeficientes de pressão do vento).
 - Autodesk (2012). *AutoCAD 2012 DXF Reference*. San Rafael: Autodesk. Seções HEADER (variável $INSUNITS), TABLES (LAYER), BLOCKS e ENTITIES.
 - Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
 - de Vahl Davis, G. (1983). Natural convection of air in a square cavity: a bench mark numerical solution. *International Journal for Numerical Methods in Fluids*, 3(3), 249-264.
+- Etheridge, D.; Sandberg, M. (1996). *Building Ventilation: Theory and Measurement*. Chichester: Wiley.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
+- Guo, Z.; Zhao, T. S. (2002). Lattice Boltzmann model for incompressible flows through porous media. *Physical Review E*, 66, 036304.
 - Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Haines, E. (1994). Point in polygon strategies. In: Heckbert, P. (ed.), *Graphics Gems IV*. Academic Press, 24-46.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
+- Idelchik, I. E. (2008). *Handbook of Hydraulic Resistance*. 4. ed. rev. Redding: Begell House. Cap. 4 (orifícios e placas de orifício).
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
+- ISO (2017). *ISO 6946: Building components and building elements: Thermal resistance and thermal transmittance: Calculation methods*. Genebra: ISO. Anexo C (resistências superficiais).
 - iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
 - iSeeCars. 2024 Jeep Compass dimensions. https://www.iseecars.com/car/2024-jeep-compass-dimensions (acesso em 6 dez. 2026).
 - iSeeCars. 2024 Toyota Corolla dimensions. https://www.iseecars.com/car/2024-toyota-corolla-dimensions (acesso em 6 dez. 2026).
 - Krüger, T.; Kusumaatmaja, H.; Kuzmin, A.; Shardt, O.; Silva, G.; Viggen, E. M. (2017). *The Lattice Boltzmann Method: Principles and Practice*. Springer.
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
+- Linden, P. F. (1999). The fluid mechanics of natural ventilation. *Annual Review of Fluid Mechanics*, 31, 201-238.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
 - Piegl, L.; Tiller, W. (1997). *The NURBS Book*. 2. ed. Springer.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
