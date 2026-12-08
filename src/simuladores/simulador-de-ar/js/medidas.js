@@ -75,7 +75,7 @@ var Medidas = (function () {
   }
 
   /* Encaixa o ponto (x, y).
-   * o = { elementos, ignorar: índice a pular (ou -1), extras: lista de pontos adicionais,
+   * o = { elementos, ignorar: índice a pular (ou -1) ou lista de índices, extras: lista de pontos adicionais,
    *       tol: distância máxima em metros, objetos: encaixar em objetos, grade: passo em metros (0 = sem grade),
    *       largura, altura: domínio (bordas e cantos também atraem) }
    * Prioridade: ponto notável, depois aresta, depois grade. A grade segue a régua: x a partir da esquerda
@@ -91,7 +91,7 @@ var Medidas = (function () {
       }
       (o.extras || []).forEach(function (p) { testar(p[0], p[1], 'ponto'); });
       (o.elementos || []).forEach(function (e, id) {
-        if (id === o.ignorar) return;
+        if (id === o.ignorar || (Array.isArray(o.ignorar) && o.ignorar.indexOf(id) >= 0)) return;
         pontos(e).forEach(function (p) { testar(p[0], p[1], 'ponto'); });
         segs = segs.concat(arestas(e));
         if (e.tipo === 'circulo') segs.push({ circulo: e });

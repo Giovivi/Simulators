@@ -55,11 +55,11 @@
   </section>
   </div>
   <aside id="painel">
-    <details open id="secElemento"><summary>Seleção</summary><div id="propElemento"></div></details>
-    <details open id="secDesenho"><summary>Desenho</summary><div id="propDesenho"></div></details>
-    <details open id="secVisual"><summary>Visualização</summary><div id="propVisual"></div></details>
-    <details open id="secAmbiente"><summary>Ambiente</summary><div id="propAmbiente"></div></details>
-    <details open id="secSonda" hidden><summary>Sonda</summary><div id="propSonda"></div><canvas id="grafico" width="300" height="130"></canvas></details>
+    <details id="secElemento"><summary>Seleção</summary><div id="propElemento"></div></details>
+    <details id="secDesenho"><summary>Desenho</summary><div id="propDesenho"></div></details>
+    <details id="secVisual"><summary>Visualização</summary><div id="propVisual"></div></details>
+    <details id="secAmbiente"><summary>Ambiente</summary><div id="propAmbiente"></div></details>
+    <details id="secSonda" hidden><summary>Sonda</summary><div id="propSonda"></div><canvas id="grafico" width="300" height="130"></canvas></details>
     <details id="secDominio"><summary>Domínio</summary><div id="propDominio"></div></details>
     <details id="secGrandezas"><summary id="resumoGrandezas">Grandezas</summary><div id="grandezas" class="grandezas"></div></details>
     <details id="secFluido"><summary>Avançado</summary><div id="propFluido"></div></details>
@@ -83,8 +83,10 @@
     <p><b>Células da grade</b>: o cálculo vê a cena como uma grade de células, e detalhes menores que algumas células não existem para ele. Quando um objeto ou uma fresta tem menos de 3 células, some ou se parte, ou quando o ar atravessa um sólido pela diagonal, um aviso aparece e o ponto fica marcado na tela. Ligue Células da grade, na seção Visualização, para ver as células sólidas sobre a forma desenhada. Aumente a qualidade ou aproxime os objetos da escala da grade para resolver.</p>
     <p><b>Medidas e encaixe</b>: enquanto você desenha, a tela mostra o comprimento e o ângulo do traço (anti-horário a partir da horizontal), o raio e o diâmetro do círculo e a largura e a altura do retângulo, em metros. Ao arrastar um objeto aparece a posição do centro, e ao esticar um traço, o novo comprimento. Na seção Desenho, os pontos podem se encaixar na grade da régua e em pontas, cantos, vértices, centros e arestas de outros objetos e nas bordas do domínio; uma marca azul mostra onde o ponto vai cair (quadrado: ponto do objeto; losango: aresta; cruz: grade). Segure Ctrl para desenhar sem encaixe. No painel, o grupo Posição da seleção traz as coordenadas x e z em metros, que podem ser digitadas.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Ctrl desliga o encaixe ao desenhar ou mover; Delete apaga o selecionado; Ctrl+Z desfaz; Ctrl+Y ou Ctrl+Shift+Z refaz; Ctrl+C copia, Ctrl+X recorta, Ctrl+V cola e Ctrl+D duplica o selecionado; as setas movem o selecionado uma célula da grade (com Shift, dez células; com Alt, um décimo de célula); Shift+H espelha da esquerda para a direita e Shift+V de cima para baixo, em torno do centro do objeto; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista. No Mac, use Cmd no lugar de Ctrl.</p>
+    <p><b>Selecionar vários</b>: com Selecionar, arraste a partir de uma área vazia para desenhar um retângulo; tudo o que ficar inteiro dentro dele é selecionado. Shift+clique acrescenta ou tira um objeto da seleção, Shift+arrastar soma o retângulo à seleção atual e Ctrl+A seleciona tudo. Arraste qualquer objeto do grupo para mover todos juntos; Delete, setas, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D e Shift+H/V valem para o grupo inteiro. Clique numa área vazia para desfazer a seleção.</p>
+    <p><b>Unidade de velocidade</b>: na seção Visualização, escolha m/s ou km/h para a legenda, os rótulos na tela, o painel e a sonda (1 m/s = 3,6 km/h). A cena salva e o CSV continuam em m/s.</p>
     <p><b>Legenda</b>: no canto inferior esquerdo aparecem o nome do campo, a unidade e os valores do mínimo, do meio e do máximo da escala de cores.</p>
-    <p><b>Explicações</b>: pare o mouse sobre uma opção por meio segundo (ou chegue a ela com Tab) para ver o que ela faz. Rótulos com sublinhado pontilhado têm explicação. As seções Domínio, Grandezas e Avançado começam recolhidas; clique no título para abrir.</p>
+    <p><b>Explicações</b>: pare o mouse sobre uma opção por meio segundo (ou chegue a ela com Tab) para ver o que ela faz. Rótulos com sublinhado pontilhado têm explicação. As seções do painel começam recolhidas; clique no título para abrir.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
     <button id="btFecharAjuda">Fechar</button>
   </div>
