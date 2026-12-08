@@ -14,16 +14,7 @@
   <a class="voltar" href="../../index.html" title="Voltar para a lista de simuladores">Início</a>
   <h1>Simulador de ar</h1>
   <label class="cenario" data-dica="Cenários prontos. Trocar de cenário substitui a cena atual; salve antes o que quiser guardar.">Cenário <select id="selCenario"></select></label>
-  <div class="grupo">
-    <button id="btPlay" title="Pausar ou continuar (barra de espaço)">Pausar</button>
-    <button id="btPasso" title="Avança um quadro">Passo</button>
-    <label class="cenario" title="Quantos segundos simulados por segundo real. O cronômetro mostra a razão realmente atingida.">Velocidade <select id="selVelocidade"></select></label>
-    <label class="cenario" title="Menos células na grade: a simulação fica mais rápida e perde detalhes pequenos. Trocar reinicia o ar.">Qualidade <select id="selQualidade"></select></label>
-    <button id="btReiniciar" title="Zera o escoamento e mantém a geometria">Reiniciar ar</button>
-    <button id="btDesfazer" title="Desfaz a última mudança na cena (Ctrl+Z)">Desfazer</button>
-    <button id="btRefazer" title="Refaz o que foi desfeito (Ctrl+Y ou Ctrl+Shift+Z)">Refazer</button>
-  </div>
-  <div class="grupo">
+  <div class="grupo arquivo">
     <button id="btSalvar" data-dica="Salva a geometria e os ajustes num arquivo .json.">Salvar cena</button>
     <button id="btAbrir" data-dica="Abre uma cena salva antes.">Abrir cena</button>
     <button id="btPNG" data-dica="Salva a imagem atual da simulação.">Imagem</button>
@@ -36,16 +27,33 @@
 
 <main>
   <nav id="ferramentas"></nav>
+  <div id="centro">
+  <div id="controles">
+    <div class="grupo">
+      <button id="btPlay" class="principal" title="Pausar ou continuar (barra de espaço)">Pausar</button>
+      <button id="btPasso" title="Avança um quadro">Passo</button>
+      <button id="btReiniciar" title="Zera o escoamento e mantém a geometria">Reiniciar ar</button>
+    </div>
+    <div class="grupo">
+      <label class="cenario" title="Quantos segundos simulados por segundo real. O cronômetro mostra a razão realmente atingida.">Velocidade <select id="selVelocidade"></select></label>
+      <label class="cenario" title="Menos células na grade: a simulação fica mais rápida e perde detalhes pequenos. Trocar reinicia o ar.">Qualidade <select id="selQualidade"></select></label>
+    </div>
+    <div class="grupo edicao">
+      <button id="btDesfazer" title="Desfaz a última mudança na cena (Ctrl+Z)">Desfazer</button>
+      <button id="btRefazer" title="Refaz o que foi desfeito (Ctrl+Y ou Ctrl+Shift+Z)">Refazer</button>
+    </div>
+  </div>
   <section id="palco">
     <canvas id="tela"></canvas>
     <div id="aviso" class="aviso" hidden></div>
     <div id="avisoCorte" class="aviso corte" hidden></div>
     <div id="avisoResolucao" class="aviso resolucao" hidden><span id="avisoResolucaoTexto"></span> <button id="btResolucaoCelulas" data-dica="Mostra as células como o cálculo as vê, com a forma desenhada por cima.">Ver células</button> <button id="btResolucaoOcultar" data-dica="Esconde o aviso e as marcas até a geometria ou a resolução mudar.">Ignorar</button></div>
     <div id="avisoMeta" class="aviso meta" hidden><span id="avisoMetaTexto"></span> <button id="btMetaResolucao" hidden></button> <button id="btMetaManter">Manter assim</button></div>
-    <div id="barraCores"><span id="cbMin"></span><canvas id="cbCanvas" width="256" height="10"></canvas><span id="cbMax"></span><span id="cbNome"></span></div>
+    <div id="barraCores"><div id="cbNome"></div><canvas id="cbCanvas" width="256" height="10"></canvas><div class="cb-marcas"><span id="cbMin"></span><span id="cbMeio"></span><span id="cbMax"></span></div></div>
     <div id="dica"></div>
     <div id="coords"></div>
   </section>
+  </div>
   <aside id="painel">
     <details open id="secElemento"><summary>Seleção</summary><div id="propElemento"></div></details>
     <details open id="secDesenho"><summary>Desenho</summary><div id="propDesenho"></div></details>
@@ -63,7 +71,7 @@
     <h2>Como usar</h2>
     <p><b>Saída de ar</b>: arraste um traço onde o ar sai (parede, painel, teto, janela). A seta verde mostra para onde o ar vai, e o comprimento dela cresce com a velocidade. Com a ferramenta Selecionar, arraste a ponta da seta para mudar direção e velocidade ao mesmo tempo (Shift prende em 15 graus; Ctrl muda só a direção) e arraste os quadrados brancos das pontas para mudar o tamanho e a inclinação da saída. No painel há um mostrador de direção (clique ou arraste), botões para as oito direções, Perpendicular à saída e Inverter sentido, além de comprimento, vazão, temperatura, jato ou difuso, perfil, rajadas e turbulência. Teclado: [ e ] giram 5 graus; + e - mudam a velocidade em 0,5 m/s.</p>
     <p><b>Abertura</b>: traço por onde o ar pode sair do ambiente (pressão ambiente). As bordas do domínio são paredes: sem abertura, o ar não tem por onde sair.</p>
-    <p><b>Obstáculos</b>: parede (com encaixe nas pontas), vão de porta ou janela (abre passagem numa parede), círculo, retângulo (gira e arredonda), polígono (clique nos vértices e feche com duplo clique ou Enter) e desenho livre. Qualquer obstáculo pode ter temperatura fixa (aquecido ou resfriado).</p>
+    <p><b>Obstáculos</b>: parede (com encaixe nas pontas), vão de porta ou janela (abre passagem numa parede), círculo, retângulo (gira e arredonda), polígono (clique nos vértices e feche com duplo clique ou Enter) e desenho livre. Qualquer obstáculo pode ter temperatura fixa (aquecido ou resfriado); o contorno dele fica avermelhado quando está mais quente que o ar do ambiente e azulado quando está mais frio, mais forte quanto maior a diferença.</p>
     <p><b>Editar formas na tela</b>: com Selecionar, clique numa forma para ver as alças. Os quadrados mudam o tamanho e mantêm parado o canto ou o lado oposto (no círculo, mudam o raio); Shift num canto mantém a proporção. A bolinha acima da forma gira em torno do centro (Shift prende em 15 graus). No polígono, arraste os vértices; duplo clique num lado acrescenta um vértice e duplo clique num vértice o apaga. Enquanto você arrasta, a medida aparece ao lado do ponteiro; a grade de cálculo é refeita ao soltar.</p>
     <p><b>Ambiente</b>: defina a temperatura em que o ar da sala começa, antes de ligar as saídas de ar. Uma saída de ar ou um obstáculo com temperatura própria (por exemplo, o ar-condicionado a 17 °C) aquece ou resfria o ar a partir daí. A densidade e a viscosidade do ar acompanham essa temperatura.</p>
     <p><b>Planta</b>: em Importar planta, escolha um arquivo DXF (do AutoCAD), SVG ou uma imagem. O DXF entra em escala real, pela unidade gravada no arquivo; no painel, escolha para cada camada (layer) se ela vira parede (Linhas), se as formas fechadas ficam cheias (Preencher) ou se fica só como referência (Ignorar), e a espessura das linhas. Cotas, textos, hachuras, móveis, portas e janelas começam ignorados. Arquivos DWG não são lidos: no AutoCAD, use Salvar como e escolha DXF. Numa imagem, os traços escuros e grossos viram paredes; informe a largura real e ajuste o limiar e a espessura mínima. Portas, janelas e saídas de ar abrem e fecham pelo painel ou clicando de novo no item selecionado.</p>
@@ -75,6 +83,7 @@
     <p><b>Células da grade</b>: o cálculo vê a cena como uma grade de células, e detalhes menores que algumas células não existem para ele. Quando um objeto ou uma fresta tem menos de 3 células, some ou se parte, ou quando o ar atravessa um sólido pela diagonal, um aviso aparece e o ponto fica marcado na tela. Ligue Células da grade, na seção Visualização, para ver as células sólidas sobre a forma desenhada. Aumente a qualidade ou aproxime os objetos da escala da grade para resolver.</p>
     <p><b>Medidas e encaixe</b>: enquanto você desenha, a tela mostra o comprimento e o ângulo do traço (anti-horário a partir da horizontal), o raio e o diâmetro do círculo e a largura e a altura do retângulo, em metros. Ao arrastar um objeto aparece a posição do centro, e ao esticar um traço, o novo comprimento. Na seção Desenho, os pontos podem se encaixar na grade da régua e em pontas, cantos, vértices, centros e arestas de outros objetos e nas bordas do domínio; uma marca azul mostra onde o ponto vai cair (quadrado: ponto do objeto; losango: aresta; cruz: grade). Segure Ctrl para desenhar sem encaixe. No painel, o grupo Posição da seleção traz as coordenadas x e z em metros, que podem ser digitadas.</p>
     <p><b>Atalhos</b>: Shift prende ângulos em 15 graus; Ctrl desliga o encaixe ao desenhar ou mover; Delete apaga o selecionado; Ctrl+Z desfaz; Ctrl+Y ou Ctrl+Shift+Z refaz; Ctrl+C copia, Ctrl+X recorta, Ctrl+V cola e Ctrl+D duplica o selecionado; as setas movem o selecionado uma célula da grade (com Shift, dez células; com Alt, um décimo de célula); Shift+H espelha da esquerda para a direita e Shift+V de cima para baixo, em torno do centro do objeto; Esc cancela; espaço pausa; roda do mouse aproxima; botão do meio ou Alt+arrastar move a vista. No Mac, use Cmd no lugar de Ctrl.</p>
+    <p><b>Legenda</b>: no canto inferior esquerdo aparecem o nome do campo, a unidade e os valores do mínimo, do meio e do máximo da escala de cores.</p>
     <p><b>Explicações</b>: pare o mouse sobre uma opção por meio segundo (ou chegue a ela com Tab) para ver o que ela faz. Rótulos com sublinhado pontilhado têm explicação. As seções Domínio, Grandezas e Avançado começam recolhidas; clique no título para abrir.</p>
     <p>A física, as unidades, as condições de contorno, a validação e as limitações estão no arquivo LEIAME.md desta pasta.</p>
     <button id="btFecharAjuda">Fechar</button>

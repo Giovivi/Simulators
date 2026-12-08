@@ -76,6 +76,12 @@ var Visual = (function () {
     }
   }
 
+  /* Cor [r, g, b] da paleta na posição t (0 a 1). */
+  function cor(paleta, t) {
+    var lut = LUT[paleta], j = Math.round((t < 0 ? 0 : t > 1 ? 1 : t) * 255) * 3;
+    return [lut[j], lut[j + 1], lut[j + 2]];
+  }
+
   function barra(canvas, paleta) {
     var g = canvas.getContext('2d'), lut = LUT[paleta], im = g.createImageData(256, 1);
     for (var j = 0; j < 256; j++) { im.data[j * 4] = lut[j * 3]; im.data[j * 4 + 1] = lut[j * 3 + 1]; im.data[j * 4 + 2] = lut[j * 3 + 2]; im.data[j * 4 + 3] = 255; }
@@ -148,5 +154,5 @@ var Visual = (function () {
     }
   };
 
-  return { campo: campo, faixa: faixa, pintar: pintar, barra: barra, INFO: INFO, amostrar: amostrar, linhasCorrente: linhasCorrente, Particulas: Particulas, LUT: LUT };
+  return { campo: campo, faixa: faixa, pintar: pintar, barra: barra, cor: cor, INFO: INFO, amostrar: amostrar, linhasCorrente: linhasCorrente, Particulas: Particulas, LUT: LUT };
 })();

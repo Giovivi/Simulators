@@ -90,7 +90,7 @@ var Dominio = (function () {
     if (Math.abs(v) < passo * 1e-6) v = 0;
     return v.toFixed(d).replace('.', ',');
   }
-  var MARGEM = { esq: 46, topo: 30, dir: 16, base: 16 }; // pixels CSS reservados ao redor do domínio ao enquadrar
+  var MARGEM = { esq: 46, topo: 30, dir: 16, base: 64 }; // pixels CSS reservados ao redor do domínio ao enquadrar (embaixo: legenda de cores)
 
   /* Desenha réguas em metros: em cima (x, da esquerda para a direita) e à esquerda (z, altura medida a partir
    * da borda de baixo). Se o domínio sair da tela pelo zoom, a régua fica presa na borda visível.
