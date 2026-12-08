@@ -26,7 +26,8 @@ var Motor = (function () {
     this.nx = nx; this.ny = ny; this.N = N; this.id = 0; this.passos = 0;
     this.tipo = new Uint8Array(N); this.dono = new Int16Array(N).fill(-1);
     this.fu = new Float32Array(N); this.fv = new Float32Array(N); this.fT = new Float32Array(N);
-    this.Tfixa = new Uint8Array(N); this.esponja = new Float32Array(N);
+    this.Tfixa = new Uint8Array(N); this.esponja = new Float32Array(N); this.arrasto = new Float32Array(N); this.fracaoT = new Float32Array(N).fill(1);
+    this.termica = null; // plano da térmica e das trocas pela terceira dimensão (Termica.preparar)
     this.qParede = new Float32Array(9 * N); // posição da parede nos links (contornos curvos, ver Cena.calcularQ)
     this.bordas = { cima: false, baixo: false, esquerda: false, direita: false };
     this.rho = new Float32Array(N).fill(1); this.ux = new Float32Array(N); this.uy = new Float32Array(N); this.T = new Float32Array(N);
@@ -38,8 +39,9 @@ var Motor = (function () {
     return {
       tipo: 'configurar', id: grade.id, novo: !!o.novo, nx: grade.nx, ny: grade.ny,
       Tinicial: o.Tinicial == null ? null : o.Tinicial, perturbacao: o.perturbacao || 0, reescala: o.reescala || 0,
-      parametros: o.parametros, esc: { dx: o.esc.dx, dt: o.esc.dt, cv: o.esc.cv },
-      grade: { tipo: grade.tipo, dono: grade.dono, fu: grade.fu, fv: grade.fv, fT: grade.fT, Tfixa: grade.Tfixa, esponja: grade.esponja, qParede: grade.qParede, bordas: grade.bordas }
+      parametros: o.parametros, esc: { dx: o.esc.dx, dt: o.esc.dt, cv: o.esc.cv, vista: o.esc.vista || null, espessura: o.esc.espessura || 0 },
+      grade: { tipo: grade.tipo, dono: grade.dono, fu: grade.fu, fv: grade.fv, fT: grade.fT, Tfixa: grade.Tfixa, esponja: grade.esponja, qParede: grade.qParede, bordas: grade.bordas,
+        arrasto: grade.arrasto, fracaoT: grade.fracaoT, termica: grade.termica }
     };
   }
 
@@ -69,12 +71,13 @@ var Motor = (function () {
     this.ultimoCorte = 0; // último passo em que o núcleo limitou a velocidade em alguma célula
     this.sol = null; this.id = 0; this.tempo = 0; this.rampa = 1; this.esc = null;
     this.fases = {}; this.reserva = []; // fases da turbulência por saída de ar; vetores devolvidos pela interface para reuso
+    this.termica = null; // estado térmico (Termica.Estado), quando a cena usa a terceira dimensão ou massa térmica
   }
 
   Nucleo.prototype.configurar = function (m) {
     var sol = this.sol, i, k;
     if (m.novo || !sol || sol.nx !== m.nx || sol.ny !== m.ny) {
-      sol = this.sol = new LBM.Solver(m.nx, m.ny); this.tempo = 0; this.ultimoCorte = 0; this.reserva = []; this.fases = {};
+      sol = this.sol = new LBM.Solver(m.nx, m.ny); this.tempo = 0; this.ultimoCorte = 0; this.reserva = []; this.fases = {}; this.termica = null;
       if (m.Tinicial != null) sol.T.fill(m.Tinicial);
       if (m.perturbacao) for (i = 0; i < sol.N; i++) sol.T[i] += m.perturbacao * (2 * Math.random() - 1);
       if (m.Tinicial != null || m.perturbacao) for (i = 0; i < sol.N; i++) for (k = 0; k < 5; k++) sol.h[k * sol.N + i] = TW[k] * sol.T[i];
@@ -87,6 +90,15 @@ var Motor = (function () {
     sol.bordas = { cima: !!g.bordas.cima, baixo: !!g.bordas.baixo, esquerda: !!g.bordas.esquerda, direita: !!g.bordas.direita };
     sol.montarVizinhanca();
     if (g.qParede) sol.qParede.set(g.qParede); // depois de montarVizinhanca, que zera as frações q
+    if (g.arrasto) sol.arrasto.set(g.arrasto); else sol.arrasto.fill(0);
+    if (g.fracaoT) sol.fracaoT.set(g.fracaoT); else sol.fracaoT.fill(1);
+    var pt = g.termica;
+    sol.extras = !!(pt && pt.ativo && typeof Termica !== 'undefined');
+    sol.fx.fill(0); sol.fy.fill(0); sol.fonteT.fill(0);
+    if (sol.extras) {
+      this.termica = new Termica.Estado(pt, this.termica);
+      Termica.atualizar(this.termica, sol, 0, Math.min(1, sol.passos / this.rampa)); // fontes e pressões iniciais
+    } else this.termica = null;
   };
 
   Nucleo.prototype.aplicarParametros = function (p) {
@@ -119,16 +131,20 @@ var Motor = (function () {
       Cena.atualizarFontes(sol, fontes, esc, this.tempo);
       sol.passo(Math.min(1, sol.passos / this.rampa));
       if (sol.cortesPasso > 0) this.ultimoCorte = sol.passos;
+      var tm = this.termica;
+      if (tm && sol.passos % tm.p.K === 0) Termica.atualizar(tm, sol, tm.p.K * esc.dt, Math.min(1, sol.passos / this.rampa));
       this.tempo += esc.dt; n++;
       if (sol.instavel) break;
     }
     for (i = 0; i < fontes.length; i++) if (fontes[i]._fases) this.fases[ids[i]] = fontes[i]._fases;
+    if (this.termica) Termica.vazaoAberturas(this.termica, sol, n);
     var ms = agora() - t0;
     var rho = this.vetor(), ux = this.vetor(), uy = this.vetor(), T = this.vetor();
     rho.set(sol.rho); ux.set(sol.ux); uy.set(sol.uy); T.set(sol.T);
     var forcas = new Float64Array(sol.forcas), cortadas = this.celulasCortadas();
     var r = { tipo: 'passos', id: this.id, n: n, ms: ms, tempo: this.tempo, passos: sol.passos, instavel: sol.instavel,
-      rho: rho, ux: ux, uy: uy, T: T, forcas: forcas, cortadas: cortadas };
+      rho: rho, ux: ux, uy: uy, T: T, forcas: forcas, cortadas: cortadas,
+      termica: this.termica ? Termica.resumo(this.termica, sol) : null }; // temperaturas de objetos e superfícies, vazão das aberturas
     return { resposta: r, transferir: [rho.buffer, ux.buffer, uy.buffer, T.buffer, forcas.buffer, cortadas.buffer] };
   };
 

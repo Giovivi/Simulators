@@ -11,9 +11,10 @@
     "validar:escoamento": "node src/simuladores/simulador-de-ar/validacao/benchmark.js 440 8",
     "validar:motor": "node src/simuladores/simulador-de-ar/validacao/motor.js",
     "validar:termica": "node src/simuladores/simulador-de-ar/validacao/cavidade-termica.js",
+    "validar:3d": "node src/simuladores/simulador-de-ar/validacao/terceira-dimensao.js",
     "validar:dxf": "node src/simuladores/simulador-de-ar/validacao/dxf.js",
     "validar:resolucao": "node src/simuladores/simulador-de-ar/validacao/resolucao.js",
-    "validar:ci": "npm run validar:dxf && npm run validar:resolucao && node src/simuladores/simulador-de-ar/validacao/cavidade-termica.js 1e3 1e4 1e5 --rapido"
+    "validar:ci": "npm run validar:dxf && npm run validar:resolucao && npm run validar:3d && node src/simuladores/simulador-de-ar/validacao/cavidade-termica.js 1e3 1e4 1e5 --rapido"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
