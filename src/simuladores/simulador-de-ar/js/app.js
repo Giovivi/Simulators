@@ -396,6 +396,7 @@
     var n = r.n;
     E.devolver = [sol.rho, sol.ux, sol.uy, sol.T];
     sol.rho = r.rho; sol.ux = r.ux; sol.uy = r.uy; sol.T = r.T; sol.passos = r.passos; sol.cortadas = r.cortadas; E.tempo = r.tempo;
+    E.termica = r.termica || null; // temperaturas de objetos e superfícies e vazão das aberturas (js/termica.js)
     if (r.instavel) {
       // com qualidade reduzida, a instabilidade costuma vir de passagens estreitas que ficaram com uma ou
       // duas células (o ar acelera demais ali): volta para a qualidade seguinte, mais fina, antes de mexer na física
@@ -464,7 +465,7 @@
   }
   function analisarGrade() {
     if (!E.sol || !E.esc) return;
-    E.resolucao = Cena.analisarResolucao(E.sol, E.elementos, E.esc.dx);
+    E.resolucao = Cena.analisarResolucao(E.sol, E.elementos, E.esc.dx, E.cfg);
     E.resolucao.sol = E.sol;
     atualizarAvisoResolucao(); atualizarInfoGrade();
   }
@@ -612,9 +613,22 @@
     var c = E.cfg, lo = c.Tinicial != null ? c.Tinicial : c.T0, hi = lo;
     lo = Math.min(lo, c.T0); hi = Math.max(hi, c.T0);
     E.elementos.forEach(function (e) { if (e.temp != null && e.temp !== '' && !isNaN(e.temp) && !e.fechada) { lo = Math.min(lo, +e.temp); hi = Math.max(hi, +e.temp); } });
+    // temperatura de fora e das superfícies também limitam; com potência (fonte de calor interna) não há limite fixo
+    [c.Texterna, c.Tsuperficies].forEach(function (v) { if (v != null && v !== '' && !isNaN(v)) { lo = Math.min(lo, +v); hi = Math.max(hi, +v); } });
+    if (E.elementos.some(function (e) { return +e.potencia > 0; })) return null;
     return hi - lo >= 0.5 ? [lo, hi] : null;
   }
 
+  /* No mapa de temperatura, as paredes com material (condução de calor) aparecem na cor da própria temperatura. */
+  function tipoPintura(sol) {
+    var pt = sol.termica;
+    if (E.campo !== 'temperatura' || !pt || !pt.celSol || !pt.celSol.length) return sol.tipo;
+    if (!E.tipoPint || E.tipoPint.fonte !== sol.tipo || E.tipoPint.plano !== pt) {
+      var t = new Uint8Array(sol.tipo); for (var k = 0; k < pt.celSol.length; k++) t[pt.celSol[k]] = 0;
+      E.tipoPint = { fonte: sol.tipo, plano: pt, tipo: t };
+    }
+    return E.tipoPint.tipo;
+  }
   // ---------------- desenho ----------------
   function desenhar() {
     var sol = E.sol, F = fonteDados(), esc = E.esc, inf = Visual.INFO[E.campo];
@@ -625,7 +639,7 @@
     else if (ft) { E.faixa = ft; E.faixaOk = true; }
     else if (E.quadro % 8 === 0 || !E.faixaOk) { var fx = Visual.faixa(E.buf, E.campo); E.faixa = E.faixaOk ? [E.faixa[0] * 0.7 + fx[0] * 0.3, E.faixa[1] * 0.7 + fx[1] * 0.3] : fx; E.faixaOk = true; }
     var paleta = E.campo === 'velocidade' ? (E.cfg.paleta || 'plasma') : inf.paleta, fundoImg = fundoPlanta();
-    Visual.pintar(E.img, E.buf, E.faixa[0], E.faixa[1], paleta, sol.tipo, !!fundoImg, E.cfg.tunel ? [250, 250, 250] : null);
+    Visual.pintar(E.img, E.buf, E.faixa[0], E.faixa[1], paleta, tipoPintura(sol), !!fundoImg, E.cfg.tunel ? [250, 250, 250] : null);
     fctx.putImageData(E.img, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#0b0e13'; ctx.fillRect(0, 0, tela.width, tela.height);
@@ -784,18 +798,21 @@
   }
   function desenharObjeto(e, sel, fantasma) {
     var L = Objetos.formas(e), m = Objetos.MODELOS[e.modelo]; if (!m) return;
-    var quente = e.temp != null && e.temp !== '' && !isNaN(e.temp);
+    var quente = e.temp != null && e.temp !== '' && !isNaN(e.temp), potente = !quente && +e.potencia > 0;
     ctx.save(); ctx.globalAlpha = fantasma ? 0.3 : 0.42; ctx.fillStyle = m.cor;
     L.forEach(function (q) { ctx.beginPath(); caminhoForma(ctx, q); ctx.fill(); });
     ctx.restore();
     if (fantasma) { contornoUniao(L, 'rgba(143,211,255,0.9)', 1.2, [5 * dpr, 4 * dpr]); return; }
     if (sel) { contornoUniao(L, 'rgba(12,16,23,0.8)', 3); contornoUniao(L, '#ffffff', 1.6, [6 * dpr, 4 * dpr]); }
     else if (quente) { contornoUniao(L, 'rgba(12,16,23,0.6)', 2.6); contornoUniao(L, corTemperatura(+e.temp), 1.5); }
+    else if (potente) { contornoUniao(L, 'rgba(12,16,23,0.6)', 2.6); contornoUniao(L, '#ff9f7a', 1.5); } // entrega calor ao ar
     else contornoUniao(L, 'rgba(230,233,239,0.55)', 1);
     if (sel) {
       var b = Cena.caixa(e), p = paraTela((b[0] + b[2]) / 2, b[1]);
       rotuloTela(e.nome || m.nome, p[0], p[1] - 12 * dpr, '#e6e9ef');
-      if (quente) { var c = paraTela((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); rotuloTela(fmt(+e.temp, 1) + ' °C', c[0], c[1], +e.temp >= E.cfg.T0 ? '#ffb199' : '#a9d4ff'); }
+      var c = paraTela((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+      if (quente) rotuloTela(fmt(+e.temp, 1) + ' °C', c[0], c[1], +e.temp >= E.cfg.T0 ? '#ffb199' : '#a9d4ff');
+      else if (potente) rotuloTela(fmt(+e.potencia, 0) + ' W', c[0], c[1], '#ffb199');
     }
   }
   var COR_TRACO = { fonte: '#4fe39a', abertura: '#f0b44c', vao: '#8fd3ff' };
@@ -852,6 +869,10 @@
         ctx.strokeStyle = sel ? '#fff' : '#ffe08a'; ctx.lineWidth = 2 * dpr; ctx.stroke();
         var v = valorEm(E.sol, e.x, e.y);
         if (v) rotuloTela(fmtVel(v.mod, 2) + '   ' + fmt(v.p, 2) + ' Pa' + (E.cfg.termico ? '   ' + fmt(v.T, 1) + ' °C' : ''), p[0] + 14 * dpr, p[1] - 16 * dpr, '#ffe08a', 'esq', '500');
+      } else if (Cena.parcial(e, E.cfg) && !sel) { // ocupa só parte da espessura: o ar passa por cima (planta) ou ao lado (corte)
+        contorno(e, 'rgba(12,16,23,0.6)', 3, false); contorno(e, 'rgba(230,233,239,0.75)', 1.6, false);
+        var cp = centroTela(e), f3 = Cena.faixa3D(e, E.cfg);
+        if (cp && E.vista.s * Math.max(Cena.caixa(e, 0)[2] - Cena.caixa(e, 0)[0], 0.3) > 60 * dpr) rotuloTela((e.nome ? e.nome + '  ' : '') + fmt(f3.z0, 2) + '–' + fmt(f3.z1, 2) + ' m', cp[0], cp[1], '#e6e9ef', null, '500');
       } else if (E.cfg.tunel && (e.tipo === 'poligono' || e.tipo === 'retangulo' || e.tipo === 'circulo') && !sel) {
         contorno(e, '#111', 1.6);
       } else if (sel) {
@@ -1409,7 +1430,9 @@
       case 'fonte': e = { tipo: 'fonte', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, vel: E.ultimaVel || 2, ang: angParaDentro(d.x0, d.y0, d.x1, d.y1), perfil: 'uniforme', espalhamento: 0, turb: 0, rajada: 0, giro: 0, periodo: 4, temp: null }; break;
       case 'abertura': e = { tipo: 'abertura', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1 }; break;
       case 'parede': e = { tipo: 'parede', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao(), temp: null }; break;
-      case 'vao': e = { tipo: 'vao', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao() * 2.5 }; break;
+      case 'vao': e = { tipo: 'vao', x1: d.x0, y1: d.y0, x2: d.x1, y2: d.y1, esp: largParedePadrao() * 2.5 };
+        if (E.cfg.vista === 'planta') { e.z0 = 0; e.z1 = Math.min(2.1, E.cfg.espessura); e.fresta = 0.01; } // porta comum, com fresta sob a folha
+        break;
       case 'circulo': e = { tipo: 'circulo', cx: d.x0, cy: d.y0, r: L, temp: null }; break;
       case 'retangulo': e = { tipo: 'retangulo', cx: (d.x0 + d.x1) / 2, cy: (d.y0 + d.y1) / 2, w: Math.round(Math.abs(d.x1 - d.x0) * 1e9) / 1e9, h: Math.round(Math.abs(d.y1 - d.y0) * 1e9) / 1e9, rot: 0, raioCanto: 0, temp: null };
         if (e.w < min || e.h < min) return; break;
@@ -1722,9 +1745,9 @@
   }
   var DICA_TIPO = {
     fonte: 'Impõe a velocidade do ar ao longo do traço. Encostada numa parede, funciona como insuflamento; no meio do ar, como um ventilador fino que empurra o ar de um lado para o outro.\nNa tela: arraste a ponta da seta para mudar direção e velocidade, e os quadrados das pontas para mudar o tamanho. Teclado: [ e ] giram 5°; + e - mudam 0,5 m/s.',
-    abertura: 'Fronteira à pressão ambiente: o ar entra ou sai livremente, conforme o escoamento. As bordas do domínio são paredes; sem uma abertura, o ar não tem por onde sair.',
+    abertura: 'Fronteira com o ar de fora: o ar entra ou sai conforme a diferença de pressão, que inclui o vento (coeficiente de pressão) e, na planta, o efeito chaminé na altura da abertura. As bordas do domínio são paredes; sem uma abertura, o ar não tem por onde sair.',
     parede: 'Sólido em que o ar não escorrega (condição de não deslizamento). As pontas se encaixam nas de outras paredes.',
-    vao: 'Abre passagem numa parede, como uma porta ou uma janela.',
+    vao: 'Abre passagem numa parede, como uma porta ou uma janela. Fechado, pode deixar uma fresta junto à base (porta com vão sob a folha).',
     circulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: arraste um dos quadrados da borda para mudar o raio.',
     retangulo: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: os quadrados dos cantos e dos lados mudam o tamanho (o lado oposto fica parado; Shift no canto mantém a proporção) e a bolinha de cima gira (Shift prende em 15°).',
     poligono: 'Obstáculo sólido. Abaixo aparecem a força do ar sobre ele e os coeficientes de arrasto e sustentação.\nNa tela: arraste os vértices para mudar a forma; duplo clique num lado acrescenta um vértice e num vértice o apaga. Os quadrados da caixa mudam o tamanho e a bolinha de cima gira.',
@@ -1801,28 +1824,85 @@
     var faixa = el('div', { class: 'nota' });
     function atualizarFaixa() { faixa.textContent = (planta ? 'Ocupa da altura ' : 'Ocupa na profundidade, de ') + fmt(e.z0, 2) + ' m a ' + fmt(e.z1, 2) + ' m' + (planta ? ' acima do piso.' : '.'); }
     atualizarFaixa(); box.appendChild(faixa);
-    if (m.calor) {
-      var g = grupo('Calor', true, 'Calor que o objeto entrega ao ar. Fontes dos valores no LEIAME.md, seção 2.11.');
-      var auto = el('div', { class: 'nota' });
-      var atualizarAuto = function () {
-        var dT = Objetos.elevacao(m, e.potencia || 0);
-        auto.textContent = 'Superfície estimada: ' + fmt(E.cfg.T0 + dT, 1) + ' °C, ' + fmt(dT, 1) + ' K acima do ar (' + fmt(m.calor.conv * 100, 0) + ' % por convecção, área ' + fmt(m.calor.A, 2) + ' m², h = ' + fmt(m.calor.h, 1) + ' W/m² K).';
-      };
-      g.appendChild(campoNum('Potência', e.potencia || 0, 0, Math.max(200, m.calor.sens * 2), 1, 'W', function (v) {
-        e.potencia = Math.max(0, v); if (e.tempAuto !== false && e.temp != null) { e.temp = Objetos.tempSuperficie(e, E.cfg.T0); r(); } atualizarAuto();
-      }, { dec: 0, dica: 'Calor sensível entregue ao ar, em watts. ' + (m.calor.P !== m.calor.sens ? 'O total típico é ' + m.calor.P + ' W; o restante é calor latente (vapor de água da respiração e da pele), que não aquece o ar.' : 'Num aparelho elétrico, toda a potência consumida vira calor.') }));
-      atualizarAuto(); g.appendChild(auto);
-      g.appendChild(campoCaixa('Temperatura fixa', e.temp != null, function (v) {
-        guardarHistorico(true); e.temp = v ? Objetos.tempSuperficie(e, E.cfg.T0) : null; e.tempAuto = true;
-        if (v && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); }
-        r(); montarPainel();
-      }, 'Ligada: a superfície fica na temperatura indicada e troca calor com o ar; ela começa na temperatura estimada pela potência. Desligada: a superfície fica isolada e o objeto não aquece o ar.'));
-      if (e.temp != null) g.appendChild(campoNum('Temperatura', e.temp, -20, 150, 0.5, '°C', function (v) { e.temp = v; e.tempAuto = false; r(); }, { dec: 1,
-        dica: 'Temperatura da superfície. Mudá-la à mão desliga o cálculo automático pela potência; desligue e ligue Temperatura fixa para voltar a ele.' }));
-      box.appendChild(g);
-    } else box.appendChild(campoTemp(e));
+    if (m.calor) box.appendChild(el('div', { class: 'nota', texto: 'Calor típico: ' + m.calor.sens + ' W sensíveis' + (m.calor.P !== m.calor.sens ? ' (' + m.calor.P + ' W no total; o restante é calor latente, o vapor de água da respiração e da pele, que não aquece o ar)' : '') + '. Ajuste em Calor, abaixo.' }));
+    box.appendChild(campoTemp(e));
   }
   var refSel = {};
+  function numOu(v, d) { return v == null || v === '' || isNaN(v) ? d : +v; }
+  // lista de escolha com rótulo e dica; opcoes: [valor, texto]
+  function campoLista(rot, opcoes, atual, aplicar, dica) {
+    var s = el('select', {});
+    opcoes.forEach(function (o) { var op = el('option', { value: o[0], texto: o[1] }); if (String(o[0]) === String(atual == null ? '' : atual)) op.selected = true; s.appendChild(op); });
+    s.addEventListener('change', function () { guardarHistorico(true); aplicar(s.value); });
+    return el('div', { class: 'campo' }, [el('label', {}, [rotulo(rot, dica), s])]);
+  }
+  function opcoesMaterial(nenhum) {
+    return [['', nenhum]].concat(Termica.LISTA_MATERIAIS.map(function (k) { return [k, Termica.MATERIAIS[k].nome]; }));
+  }
+  /* Faixa ocupada (sólidos) ou aberta (vãos, aberturas, saídas de ar) na terceira dimensão: altura na planta,
+   * profundidade no corte (LEIAME, seção 1.2). */
+  function grupo3D(e, r) {
+    var c = E.cfg, H = Cena.espessura3D(c); if (!H) return null;
+    var temFaixa = Cena.SOLIDOS[e.tipo] || e.tipo === 'vao' || e.tipo === 'abertura' || e.tipo === 'fonte';
+    if (!temFaixa || e.tipo === 'mascara' || e.tipo === 'vetorial') return null;
+    var planta = c.vista === 'planta', passagem = !Cena.SOLIDOS[e.tipo];
+    var g = grupo(planta ? 'Altura' : 'Profundidade', true, planta
+      ? 'Faixa de altura, medida do piso, que o objeto ocupa (ou que a abertura deixa livre). A simulação é a média do ar ao longo do pé-direito: um objeto mais baixo que o teto não bloqueia o ar, que passa por cima com perda de carga; uma janela com peitoril deixa passar menos ar que um vão do piso ao teto.'
+      : 'Faixa da profundidade, medida da face da frente, que o objeto ocupa (ou que a abertura deixa livre). A simulação é a média do ar ao longo da profundidade: um objeto mais estreito que a sala não bloqueia o ar, que passa ao lado.');
+    var z0 = numOu(e.z0, 0), z1 = numOu(e.z1, H);
+    g.appendChild(campoNum(planta ? (passagem ? 'Peitoril' : 'Base') : 'Início', z0, 0, H, 0.01, 'm', function (v) {
+      e.z0 = Math.max(0, Math.min(v, H)); if (numOu(e.z1, H) < e.z0) e.z1 = e.z0; r(); atualizarTermicaSel();
+    }, { dec: 2, dica: planta ? (passagem ? 'Altura da borda de baixo da abertura, acima do piso. Porta: 0.' : 'Altura da parte de baixo do objeto, acima do piso.') : 'Começo da faixa ocupada, medido da face da frente.' }));
+    g.appendChild(campoNum(planta ? 'Topo' : 'Fim', z1, 0, H, 0.01, 'm', function (v) {
+      e.z1 = Math.max(numOu(e.z0, 0), Math.min(v, H)); r(); atualizarTermicaSel();
+    }, { dec: 2, dica: planta ? 'Altura da borda de cima, acima do piso. Igual ao pé-direito: ocupa (ou abre) até o teto.' : 'Fim da faixa, medido da face da frente.' }));
+    if (e.tipo === 'vao' || e.tipo === 'abertura') {
+      g.appendChild(campoNum('Fresta fechada', numOu(e.fresta, 0), 0, 0.05, 0.001, 'm', function (v) { e.fresta = Math.max(0, v); r(); }, { dec: 3,
+        dica: 'Altura da fresta que fica aberta junto à base quando a porta ou a janela está fechada, como o vão entre a folha da porta e o piso (tipicamente 1 a 2 cm). A vazão por ela segue a equação do orifício e depende da diferença de pressão, que inclui o vento e o efeito chaminé. Só na planta.' }));
+    }
+    var f = Cena.faixa3D(e, c);
+    g.appendChild(el('div', { class: 'nota', texto: (passagem ? 'Aberto: ' : 'Ocupa ') + fmt(100 * f.fracao, 1) + ' % da espessura' +
+      (passagem && f.fracao < 1 && f.fracao > 0 ? '; perda de carga ζ = ' + fmt(Cena.zeta(f.fracao), f.fracao < 0.1 ? 0 : 2) : '') + '.' }));
+    return g;
+  }
+  /* Ar de fora de uma abertura: temperatura e coeficiente de pressão do vento. */
+  function grupoFora(e, r) {
+    var c = E.cfg, g = grupo('Lado de fora', false, 'Condições do ar do outro lado da abertura.');
+    var Tf = numOu(e.temp, numOu(c.Texterna, c.T0));
+    g.appendChild(campoNum('Temperatura de fora', Tf, -20, 50, 0.5, '°C', function (v) { e.temp = v; r(); },
+      { dec: 1, dica: 'Temperatura do ar que entra por esta abertura. Sem valor próprio, vale a temperatura externa do Ambiente.' }));
+    g.appendChild(campoNum('Coeficiente de pressão', numOu(e.cp, 0), -1, 1, 0.05, '', function (v) { e.cp = v; r(); },
+      { dec: 2, dica: 'C_p: pressão do vento nesta fachada, p = C_p ρU²/2, com U o vento do Ambiente. Valores típicos em prédios baixos: +0,5 a +0,8 na fachada que recebe o vento (barlavento), -0,3 a -0,5 na de trás (sotavento) e cerca de -0,6 nas laterais (ASHRAE, 2021, cap. 24).' }));
+    return g;
+  }
+  /* Calor do objeto: material (massa térmica), potência e massa. */
+  function grupoCalor(e, r) {
+    var g = grupo('Calor', !!(e.material || +e.potencia > 0), 'Massa térmica e calor liberado pelo objeto (LEIAME, seção 1.3). Uma temperatura fixa, se ligada, prevalece sobre o material.');
+    g.appendChild(campoLista('Material', opcoesMaterial('Nenhum (isolado, sem massa)'), e.material || '', function (v) {
+      e.material = v || null; if (v && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); } r(); montarPainel();
+    }, 'Com material, o objeto guarda calor e troca com o ar por convecção. Paredes que ocupam toda a espessura conduzem calor por dentro; objetos menores viram um único nó de temperatura. Propriedades de Incropera et al. (2007).'));
+    g.appendChild(campoNum('Potência', numOu(e.potencia, 0), 0, 3000, 5, 'W', function (v) {
+      e.potencia = Math.max(0, v); if (v > 0 && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); } r();
+    }, { dec: 0, dica: 'Calor sensível entregue ao ar, como uma carga interna: pessoa sentada, cerca de 70 W; notebook, 30 a 60 W (ASHRAE, 2021, cap. 18). Num domínio 2D ideal, é por metro de profundidade.' }));
+    if (e.material) g.appendChild(campoNum('Massa', numOu(e.massa, 0), 0, 500, 0.5, 'kg', function (v) { e.massa = v > 0 ? v : null; r(); },
+      { dec: 1, dica: 'Massa do objeto. Zero: calcula pelo volume e pela densidade do material.' }));
+    return g;
+  }
+  /* Valores medidos pelo motor para o item selecionado: vazão de vãos e aberturas, temperatura de objetos. */
+  function atualizarTermicaSel() {
+    var box = refSel.termica, e = E.elementos[E.sel], t = E.termica; if (!box || !e) return;
+    var linhas = [];
+    if (t && t.vazao && t.vazao[E.sel] != null) {
+      var Q = t.vazao[E.sel], txt = fmt(Math.abs(Q) * 3600, Math.abs(Q) * 3600 < 10 ? 2 : 0) + ' m³/h';
+      if (e.tipo === 'abertura') txt += Math.abs(Q) * 3600 < 0.01 ? '' : Q > 0 ? ', entrando' : ', saindo';
+      else { var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1, nx = -(e.y2 - e.y1) / L, ny = (e.x2 - e.x1) / L, sg = Q >= 0 ? 1 : -1;
+        txt += ' ' + descreverDirecao(Math.atan2(-ny * sg, nx * sg) * 180 / Math.PI).replace(/^(Horizontal|Vertical), /, '').toLowerCase().replace(/\.$/, ''); }
+      linhas.push(['Vazão', 'Volume de ar que atravessa por hora, em toda a altura (ou profundidade), medido no escoamento simulado.', txt]);
+    }
+    if (t && t.objetos && t.objetos[E.sel] != null) linhas.push(['Temperatura do objeto', 'Temperatura do nó térmico do objeto. Pessoas mantêm a própria temperatura; aparelhos levam a potência direto para o ar.', fmt(t.objetos[E.sel], 1) + ' °C']);
+    if (!linhas.length) { box.innerHTML = ''; box._chave = null; return; }
+    tabela(box, linhas);
+  }
   function montarPainel() {
     var box = $('propElemento'); box.innerHTML = ''; refSel = {};
     if (E.sel >= 0) E.grupo = [];
@@ -1877,6 +1957,10 @@
     } else if (e.tipo === 'roda') {
       box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
     } else if (e.tipo === 'objeto') montarPainelObjeto(box, e, r);
+    var g3 = e.tipo === 'objeto' ? null : grupo3D(e, r); if (g3) box.appendChild(g3); // no objeto pronto, a faixa sai do modelo 3D (painel próprio)
+    if (e.tipo === 'abertura') box.appendChild(grupoFora(e, r));
+    if (Cena.SOLIDOS[e.tipo] && e.tipo !== 'mascara' && e.tipo !== 'vetorial') box.appendChild(grupoCalor(e, r));
+    if (e.tipo === 'vao' || e.tipo === 'abertura' || Cena.SOLIDOS[e.tipo]) { box.appendChild(refSel.termica = el('div', { class: 'grandezas' })); atualizarTermicaSel(); }
     if (Cena.SOLIDOS[e.tipo]) {
       box.appendChild(refSel.grade = el('div', { class: 'nota' }));
       atualizarInfoGrade();
@@ -2119,8 +2203,46 @@
     var c = E.cfg, acompanha = propriedadesSaoDoAr(c, c.T0);
     c.T0 = v; c.Tinicial = v;
     if (acompanha) usarPropriedadesAr();
-    E.elementos.forEach(function (e) { if (e.tipo === 'objeto' && e.temp != null && e.tempAuto !== false && e.potencia != null) e.temp = Objetos.tempSuperficie(e, v); }); // superfície acompanha o ar
     reconstruir(true); E.sondaHist = {}; E.faixaOk = false;
+  }
+  /* Terceira dimensão (LEIAME, seção 1.2) e envoltória com massa térmica (seção 1.3). */
+  function grupoTerceiraDimensao() {
+    var c = E.cfg, planta = c.vista === 'planta';
+    var g = grupo('Terceira dimensão', !!c.vista, 'O mundo simulado é 3D; a tela mostra um plano. Na planta (vista de cima) e no corte (vista de lado), a simulação é a média do ar ao longo da direção que não aparece, com a extensão real dessa direção.');
+    var mudar = function (f, reiniciar) { return function (v) { f(v); reconstruir(reiniciar); montarPainel(); }; };
+    g.appendChild(chips([['', '2D ideal', 'Sem terceira dimensão: tudo se estende sem fim para fora do plano. Use para casos de referência, como o cilindro em canal.'],
+      ['planta', 'Planta', 'Vista de cima. A espessura é o pé-direito; janelas têm peitoril e altura; objetos baixos deixam o ar passar por cima. A gravidade fica perpendicular ao plano e entra pelo efeito chaminé nas aberturas.'],
+      ['corte', 'Corte', 'Vista de lado. A espessura é a profundidade do cômodo; a gravidade age no plano.']], c.vista || '', function (v) {
+      guardarHistorico(true); c.vista = v || null;
+      if (v === 'planta') c.gravidade = false;
+      if (v && !(c.espessura > 0)) c.espessura = v === 'planta' ? 2.7 : 3;
+      reconstruir(); montarPainelAmbiente(); montarPainel();
+    }));
+    if (c.vista) g.appendChild(campoNum(planta ? 'Pé-direito' : 'Profundidade', c.espessura, 0.3, 20, 0.05, 'm', mudar(function (v) { c.espessura = Math.max(0.1, v); }),
+      { dec: 2, dica: planta ? 'Altura do piso ao teto.' : 'Profundidade do cômodo, perpendicular ao corte.' }));
+    g.appendChild(campoNum('Temperatura de fora', numOu(c.Texterna, c.T0), -20, 50, 0.5, '°C', mudar(function (v) { c.Texterna = v; }),
+      { dec: 1, dica: 'Ar que entra pelas aberturas sem temperatura própria e lado de fora das paredes externas.' }));
+    g.appendChild(campoNum('Vento', numOu(c.vento, 0), 0, 30, 0.1, 'm/s', mudar(function (v) { c.vento = Math.max(0, v); }),
+      { dec: 1, dica: 'Velocidade do vento de referência. Cada abertura recebe a pressão p = C_p ρU²/2 com o seu coeficiente C_p (Lado de fora, na seleção).' }));
+    if (!c.vista) return g;
+    var env = grupo('Superfícies com massa', false, 'Lajes e paredes que guardam calor e trocam calor com o ar por convecção (ISO 6946, anexo C). Cada uma é uma parede 1D com 6 nós na espessura.');
+    env.appendChild(campoNum('Temperatura inicial', numOu(c.Tsuperficies, numOu(c.Tinicial, c.T0)), -20, 60, 0.5, '°C', mudar(function (v) { c.Tsuperficies = v; }, true),
+      { dec: 1, dica: 'Temperatura em que as superfícies começam. Mudar reinicia a simulação.' }));
+    var faces = c.faces || (c.faces = [null, null]);
+    [planta ? 'Piso' : 'Face da frente', planta ? 'Teto' : 'Face de trás'].forEach(function (nome, i) {
+      var f = faces[i] || {};
+      env.appendChild(campoLista(nome, opcoesMaterial('Sem massa (isolado)'), f.material || '', function (v) {
+        faces[i] = v ? { material: v, esp: f.esp || (v === 'concreto' ? 0.1 : 0.15), externa: f.externa == null ? null : f.externa } : null; reconstruir(); montarPainelAmbiente();
+      }, i === 0 && planta ? 'Material da laje do piso. O lado de baixo é considerado isolado (outro pavimento à mesma temperatura).' : 'Material da superfície fora do plano.'));
+      if (f.material) env.appendChild(campoNum('Espessura', f.esp, 0.01, 0.5, 0.01, 'm', mudar(function (v) { f.esp = Math.max(0.01, v); }), { dec: 2 }));
+    });
+    var pb = c.paredesBorda || {};
+    env.appendChild(campoLista('Paredes das bordas', opcoesMaterial('Sem massa (isoladas)'), pb.material || '', function (v) {
+      c.paredesBorda = v ? { material: v, esp: pb.esp || 0.15 } : null; reconstruir(); montarPainelAmbiente();
+    }, 'As bordas fechadas do domínio são paredes externas: guardam calor e trocam com o ar de fora (temperatura de fora, R_se = 0,04 m² K/W).'));
+    if (pb.material) env.appendChild(campoNum('Espessura', pb.esp, 0.03, 0.6, 0.01, 'm', mudar(function (v) { pb.esp = Math.max(0.01, v); }), { dec: 2 }));
+    g.appendChild(env);
+    return g;
   }
   function montarPainelAmbiente() {
     var box = $('propAmbiente'), c = E.cfg; box.innerHTML = '';
@@ -2147,6 +2269,7 @@
       'Calcula também o transporte de calor pelo ar (advecção e difusão). Desligado, o ar fica com temperatura uniforme e o cálculo é mais leve.'));
     if (c.termico) box.appendChild(campoCaixa('Gravidade e empuxo', c.gravidade, function (v) { guardarHistorico(true); c.gravidade = v; reconstruir(); },
       'Ar mais quente fica menos denso e sobe (aproximação de Boussinesq). Use em cortes verticais; desligue em vista de cima, em que a gravidade é perpendicular ao plano.'));
+    box.appendChild(grupoTerceiraDimensao());
     var props = grupo('Propriedades do ar', false, 'Ar seco a 1 atm na temperatura escolhida. Densidade pelos gases ideais; viscosidade e condutividade pela lei de Sutherland, com as constantes de White (2006).');
     props.appendChild(info); box.appendChild(props); atualizarInfo();
   }
@@ -2228,6 +2351,16 @@
   }
 
   var DICA_GRANDEZA = {
+    'Ar (média)': 'Temperatura média do ar em todo o domínio.',
+    'Paredes (média)': 'Temperatura média das paredes com material, que conduzem calor por dentro.',
+    'Piso (superfície)': 'Temperatura média da superfície do piso, que troca calor com o ar e guarda calor na laje.',
+    'Teto (superfície)': 'Temperatura média da superfície do teto.',
+    'Face da frente (superfície)': 'Temperatura média da parede da frente, fora do plano do corte.',
+    'Face de trás (superfície)': 'Temperatura média da parede de trás, fora do plano do corte.',
+    'Borda esquerda (superfície)': 'Temperatura média da face interna da parede na borda esquerda do domínio.',
+    'Borda direita (superfície)': 'Temperatura média da face interna da parede na borda direita do domínio.',
+    'Borda de cima (superfície)': 'Temperatura média da face interna da parede na borda de cima do domínio.',
+    'Borda de baixo (superfície)': 'Temperatura média da face interna da parede na borda de baixo do domínio.',
     'Detalhes abaixo da resolução': 'Objetos e frestas que a grade não representa: objetos com menos de 3 células ou que sumiram ou se partiram, frestas com menos de 3 células de largura ou fechadas pela grade e pontos em que o ar atravessa um sólido pela diagonal. O aviso na tela diz quais são.',
     'Tempo simulado': 'Tempo físico decorrido na simulação.',
     'Passos por segundo': 'Passos de tempo calculados por segundo real.',
@@ -2275,6 +2408,13 @@
       if (c.gravidade) linhas.push(['β·máx|T − T₀| (Boussinesq)', fmt(bdT, 3), bdT > 0.1]);
       if (c.gravidade) linhas.push(['Richardson gβΔT·L/U²', fmt(9.81 * beta * dT * c.Lc / (Uref * Uref), 3)]);
     }
+    var tm = E.termica;
+    if (tm) {
+      if (tm.ar != null) linhas.push(['Ar (média)', fmt(tm.ar, 2) + ' °C']);
+      if (tm.paredes != null) linhas.push(['Paredes (média)', fmt(tm.paredes, 2) + ' °C']);
+      var planta = c.vista === 'planta', nomesSup = [planta ? 'Piso (superfície)' : 'Face da frente (superfície)', planta ? 'Teto (superfície)' : 'Face de trás (superfície)', 'Borda esquerda (superfície)', 'Borda direita (superfície)', 'Borda de cima (superfície)', 'Borda de baixo (superfície)'];
+      for (var gk in tm.superficies) linhas.push([nomesSup[gk], fmt(tm.superficies[gk], 2) + ' °C']);
+    }
     var ct = coefTotais();
     if (ct) { linhas.push(['C_D total (obstáculos)', fmt(ct.cd, 3)]); linhas.push(['C_L total', fmt(ct.cl, 3)]); }
     var alertas = linhas.filter(function (l) { return l[2]; }).length;
@@ -2287,6 +2427,7 @@
     var tr = alertas ? 'Grandezas (' + alertas + (alertas > 1 ? ' alertas)' : ' alerta)') : 'Grandezas';
     if (resumo.textContent !== tr) { resumo.textContent = tr; resumo.classList.toggle('alerta', alertas > 0); }
     atualizarForca();
+    atualizarTermicaSel();
   }
 
   var sondaSel = null;
@@ -2433,7 +2574,7 @@
    * pronto só conta se as faixas dos dois na profundidade se cruzam.
    * Planta: aparelhos e a pessoa deitada (modelo.sobre) ficam na altura do topo do objeto embaixo do centro. */
   function posicaoObjeto(id, x, y) {
-    var vista = vistaCena(), e = Objetos.novo(id, vista, x, y, E.cfg.T0, E.cfg.espessura);
+    var vista = vistaCena(), e = Objetos.novo(id, vista, x, y, Cena.espessura3D ? Cena.espessura3D(E.cfg) : E.cfg.espessura);
     var cadeira = id === 'pessoa-sentada' ? sentarNaCadeira(e, x, y) : null;
     if (cadeira && vista !== 'planta') { e.cy = cadeira.cy; return e; } // pés no mesmo piso da cadeira, mesmo que entrem sob uma mesa
     x = e.cx; y = vista === 'planta' ? e.cy : y;
@@ -2493,7 +2634,7 @@
   }
   function colocarObjeto(id, x, y) {
     var e = posicaoObjeto(id, x, y);
-    if (e.temp != null && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); }
+    if ((e.temp != null || +e.potencia > 0) && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); }
     adicionar(e);
   }
 

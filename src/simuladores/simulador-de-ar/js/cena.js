@@ -138,11 +138,42 @@ var Cena = (function () {
     return { rho: rho, mu: mu, nu: mu / rho, k: k, cp: CP_AR, alfa: k / (rho * CP_AR), Pr: mu * CP_AR / k, beta: 1 / T };
   }
 
+  /* Terceira dimensão (LEIAME, seção 1.2). Com cfg.vista = 'planta' ou 'corte' e cfg.espessura > 0, o campo 2D é a média
+   * do escoamento na direção perpendicular ao plano, que tem extensão cfg.espessura (pé-direito na planta, profundidade
+   * no corte). Cada elemento ocupa a faixa [z0, z1] dessa direção (padrão: a espessura inteira). Sem vista, o domínio é
+   * 2D ideal (extrusão infinita) e tudo ocupa a espessura inteira. */
+  function num(v, d) { return v == null || v === '' || isNaN(v) ? d : +v; }
+  function espessura3D(cfg) { return cfg && (cfg.vista === 'planta' || cfg.vista === 'corte') && +cfg.espessura > 0 ? +cfg.espessura : 0; }
+  /* Faixa ocupada (sólidos) ou aberta (vãos, aberturas, saídas de ar). Vão ou abertura fechados ficam abertos só na
+   * fresta (e.fresta, em m), junto à base da faixa, e só na planta: é a fresta entre a folha da porta e o piso. */
+  function faixa3D(e, cfg) {
+    var H = espessura3D(cfg);
+    if (!H) return { z0: 0, z1: 0, H: 0, fracao: 1, parcial: false };
+    var z0 = Math.max(0, Math.min(H, num(e.z0, 0))), z1 = Math.max(z0, Math.min(H, num(e.z1, H)));
+    if ((e.tipo === 'vao' || e.tipo === 'abertura') && e.fechada) z1 = Math.min(z1, z0 + (cfg.vista === 'planta' ? Math.max(0, num(e.fresta, 0)) : 0));
+    return { z0: z0, z1: z1, H: H, fracao: (z1 - z0) / H, parcial: z1 - z0 < H * (1 - 1e-9) };
+  }
+  // sólido que não ocupa a espessura inteira: o ar passa por cima (ou ao lado), com perda de carga
+  function parcial(e, cfg) { return !!SOLIDOS[e.tipo] && faixa3D(e, cfg).parcial; }
+  /* Coeficiente de perda de carga de um orifício de parede delgada com fração livre phi, referido à velocidade média
+   * na seção inteira (Idelchik, 2008, cap. 4): zeta = (1 + 0,707 sqrt(1 - phi) - phi)^2 / phi^2.
+   * Equivale a Borda-Carnot com coeficiente de contração 1/(1 + 0,707 sqrt(1 - phi)), que tende a 0,59 em frestas. */
+  function zeta(phi) {
+    if (phi >= 1) return 0; if (!(phi > 0)) return Infinity;
+    var a = 1 + 0.707 * Math.sqrt(1 - phi) - phi; return a * a / (phi * phi);
+  }
+
   /* Escalas: dx (m), dt (s), conversões. */
   function escalas(cfg, elementos, fator) {
     var nx = cfg.nx, dx = cfg.largura / nx, ny = Math.max(8, Math.round(cfg.altura / dx));
     var Umax = 0;
     elementos.forEach(function (e) { if (e.tipo === 'fonte' && !e.fechada) Umax = Math.max(Umax, e.vel * (1 + (e.rajada || 0)) * (1 + 3 * (e.turb || 0))); });
+    // aberturas com pressão de vento: escala u ~ U sqrt(delta Cp), pela equação de Bernoulli entre as fachadas
+    var cps = elementos.filter(function (e) { return e.tipo === 'abertura' && (!e.fechada || +e.fresta > 0); }).map(function (e) { return num(e.cp, 0); });
+    if (+cfg.vento > 0 && cps.length) {
+      var dcp = cps.length > 1 ? Math.max.apply(null, cps) - Math.min.apply(null, cps) : Math.abs(cps[0]);
+      Umax = Math.max(Umax, +cfg.vento * Math.sqrt(dcp));
+    }
     if (Umax <= 0) Umax = cfg.uRef || 1;
     var dt = dx * U_REDE * (fator || 1) / Umax;
     var nuRede = cfg.nu * dt / (dx * dx);
@@ -154,16 +185,21 @@ var Cena = (function () {
     if (tauT < TAUT_MIN) tauT = TAUT_MIN;
     var g = cfg.gravidade ? 9.81 : 0;
     var gBeta = g * (1 / (cfg.T0 + 273.15)) * dt * dt / dx; // aceleração de rede por kelvin
-    return { nx: nx, ny: ny, dx: dx, dt: dt, Umax: Umax, cv: dx / dt, tau: tau, tauT: tauT, limitado: limitado, nuEf: nuEf, gBeta: gBeta };
+    return { nx: nx, ny: ny, dx: dx, dt: dt, Umax: Umax, cv: dx / dt, tau: tau, tauT: tauT, limitado: limitado, nuEf: nuEf, gBeta: gBeta,
+      vista: cfg.vista || null, espessura: espessura3D(cfg) };
   }
 
   /* Rasteriza elementos na grade do solver. */
   function rasterizar(sol, elementos, esc, cfg) {
     var nx = sol.nx, ny = sol.ny, dx = esc.dx, N = sol.N;
     sol.tipo.fill(0); sol.dono.fill(-1); sol.Tfixa.fill(0); sol.fu.fill(0); sol.fv.fill(0); sol.fT.fill(0);
-    var aviso = { semSaida: true, fontes: 0 }, entradas = [];
+    var arr = sol.arrasto || new Float32Array(N); arr.fill(0);
+    var fT = sol.fracaoT || new Float32Array(N); fT.fill(1); // fração aberta para a difusão de calor
+    var aviso = { semSaida: true, fontes: 0 }, entradas = [], parciais = [];
     elementos.forEach(function (e, id) {
       if (!SOLIDOS[e.tipo]) return;
+      var f3 = faixa3D(e, cfg);
+      if (f3.parcial) { if (f3.fracao > 0) parciais.push({ e: e, id: id, f: f3 }); return; }
       var bb = caixa(e, dx);
       var x0 = Math.max(0, Math.floor(bb[0] / dx) - 1), x1 = Math.min(nx - 1, Math.ceil(bb[2] / dx) + 1);
       var y0 = Math.max(0, Math.floor(bb[1] / dx) - 1), y1 = Math.min(ny - 1, Math.ceil(bb[3] / dx) + 1);
@@ -175,17 +211,26 @@ var Cena = (function () {
       }
     });
     elementos.forEach(function (e) { // vãos (portas e janelas): removem sólido ao longo do traço
-      if (e.tipo !== 'vao' || e.fechada) return;
-      var bb = caixa(e, dx);
+      if (e.tipo !== 'vao') return;
+      var f3 = faixa3D(e, cfg);
+      if (e.fechada && !(f3.H && f3.fracao > 0)) return; // fechado e sem fresta: a parede continua
+      if (f3.H && !(f3.fracao > 0)) return;
+      var bb = caixa(e, dx), r = Math.max(e.esp / 2, 0.75 * dx);
+      // abertura parcial na terceira dimensão: perda de carga zeta repartida pelas n = 2r/dx células de espessura do vão
+      var c = f3.parcial ? zeta(f3.fracao) / (2 * Math.max(1, 2 * r / dx)) : 0;
       for (var y = Math.max(0, Math.floor(bb[1] / dx)); y <= Math.min(ny - 1, Math.ceil(bb[3] / dx)); y++)
         for (var x = Math.max(0, Math.floor(bb[0] / dx)); x <= Math.min(nx - 1, Math.ceil(bb[2] / dx)); x++)
-          if (distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2).d <= Math.max(e.esp / 2, 0.75 * dx)) {
-            var i = y * nx + x; sol.tipo[i] = 0; sol.dono[i] = -1; sol.Tfixa[i] = 0;
+          if (distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2).d <= r) {
+            var i = y * nx + x; sol.tipo[i] = 0; sol.dono[i] = -1; sol.Tfixa[i] = 0; if (c) { arr[i] += c; fT[i] = Math.min(fT[i], f3.fracao); }
           }
     });
+    var faixasAbertura = [];
     elementos.forEach(function (e) {
       if (e.tipo !== 'fonte' && e.tipo !== 'abertura') return;
-      if (e.fechada) return; // janela ou saída fechada: vira parede (borda) ou some
+      var f3 = faixa3D(e, cfg);
+      if (e.fechada && !(e.tipo === 'abertura' && f3.H && f3.fracao > 0)) return; // janela ou saída fechada: vira parede (borda) ou some
+      if (f3.H && !(f3.fracao > 0)) return;
+      if (e.tipo === 'abertura' && f3.parcial) faixasAbertura.push({ e: e, c: zeta(f3.fracao) / 4 }); // faixa de 2 células: zeta/(2 n), n = 2
       if (e.tipo === 'abertura') aviso.semSaida = false; else aviso.fontes++;
       var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), n = Math.max(2, Math.ceil(L / dx * 3));
       var meia = 0.75 * dx;
@@ -195,13 +240,61 @@ var Cena = (function () {
           var ds = distSeg((x + 0.5) * dx, (y + 0.5) * dx, e.x1, e.y1, e.x2, e.y2);
           if (ds.d > meia) continue;
           var i = y * nx + x;
-          if (e.tipo === 'abertura') { sol.tipo[i] = LBM.ABERTURA; sol.dono[i] = -1; continue; }
+          if (e.tipo === 'abertura') { // temperatura do ar que entra: a da própria abertura, a externa ou a de referência
+            sol.tipo[i] = LBM.ABERTURA; sol.dono[i] = elementos.indexOf(e); // dono: para somar a vazão que passa (LBM.fluxo)
+            sol.fT[i] = num(e.temp, num(cfg.Texterna, cfg.T0)) - cfg.T0; continue;
+          }
           sol.tipo[i] = LBM.FONTE; sol.dono[i] = -1;
           // entrada de vento numa borda do domínio (direção apontando para dentro): recebe camada absorvente
           var a = e.ang * Math.PI / 180, cxv = Math.cos(a), cyv = -Math.sin(a);
           if ((x === 0 && cxv > 0.5) || (x === nx - 1 && cxv < -0.5) || (y === 0 && cyv > 0.5) || (y === ny - 1 && cyv < -0.5)) entradas.push(i);
           sol.fT[i] = (e.temp != null ? e.temp : cfg.T0) - cfg.T0;
         }
+    });
+    // faixa de perda de carga das aberturas parciais: células de ar a até 2 células da abertura
+    /* Faixa de perda de carga das aberturas parciais: células de ar a 1 ou 2 passos (vizinhança de 8, a das direções
+     * do D2Q9) de uma célula da abertura. Assim todo caminho do ar até a abertura atravessa duas células da faixa,
+     * inclusive pelas diagonais junto às pontas. A faixa contorna as pontas, então a seção que o ar atravessa é mais
+     * larga que o traço: largura efetiva w = (células da faixa)/2 vezes dx. Para a vazão sair igual à do traço de
+     * comprimento L com a mesma perda, o coeficiente é multiplicado por (w/L)^2 (a vazão é proporcional a w/sqrt(c)). */
+    faixasAbertura.forEach(function (o) {
+      var e = o.e, id = elementos.indexOf(e), passo = new Int8Array(N), fila = [], lista = [], q, i;
+      for (i = 0; i < N; i++) if (sol.tipo[i] === LBM.ABERTURA && sol.dono[i] === id) { passo[i] = -1; fila.push(i); }
+      for (q = 0; q < fila.length; q++) {
+        var c0 = fila[q], x0 = c0 % nx, y0 = (c0 - x0) / nx, p0 = passo[c0] < 0 ? 0 : passo[c0];
+        if (p0 >= 2) continue;
+        for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) {
+          var xx = x0 + ox, yy = y0 + oy; if (xx < 0 || yy < 0 || xx >= nx || yy >= ny) continue;
+          var v = yy * nx + xx; if (passo[v] || sol.tipo[v] !== LBM.FLUIDO) continue;
+          passo[v] = p0 + 1; fila.push(v); lista.push(v);
+        }
+      }
+      var L = Math.max(dx, Math.hypot(e.x2 - e.x1, e.y2 - e.y1)), w = Math.max(L, lista.length * dx / 2), c = o.c * (w / L) * (w / L);
+      lista.forEach(function (j) { arr[j] += c; });
+    });
+    /* Objetos que não ocupam a espessura inteira (uma cama vista de cima): as células continuam ar, com a perda de carga
+     * do orifício que sobra (fração livre phi = 1 - altura/espessura) repartida pelas n = D_h/dx células, em que
+     * D_h = 4 A/P é o diâmetro hidráulico da forma do objeto no plano. */
+    parciais.forEach(function (o) {
+      var e = o.e, bb = caixa(e, dx), lista = [], P = 0;
+      var x0 = Math.max(0, Math.floor(bb[0] / dx) - 1), x1 = Math.min(nx - 1, Math.ceil(bb[2] / dx) + 1);
+      var y0 = Math.max(0, Math.floor(bb[1] / dx) - 1), y1 = Math.min(ny - 1, Math.ceil(bb[3] / dx) + 1);
+      var dentro = function (x, y) { return ocupa(e, (x + 0.5) * dx, (y + 0.5) * dx, dx); };
+      for (var y = y0; y <= y1; y++) for (var x = x0; x <= x1; x++) {
+        if (!dentro(x, y)) continue;
+        lista.push(y * nx + x);
+        P += (dentro(x + 1, y) ? 0 : 1) + (dentro(x - 1, y) ? 0 : 1) + (dentro(x, y + 1) ? 0 : 1) + (dentro(x, y - 1) ? 0 : 1);
+      }
+      if (!lista.length) return;
+      var n = Math.max(1, 4 * lista.length / P);
+      // objetos da biblioteca (js/objetos.js) dizem a fração ocupada ponto a ponto; os demais usam a faixa z0, z1
+      var porPonto = Obj && e.tipo === 'objeto' && Obj.fracao;
+      lista.forEach(function (i) {
+        if (sol.tipo[i] !== LBM.FLUIDO) return;
+        var fr = porPonto ? Obj.fracao(e, (i % nx + 0.5) * dx, ((i / nx | 0) + 0.5) * dx, o.f.H) : o.f.fracao;
+        if (!(fr > 0)) return;
+        arr[i] += zeta(1 - Math.min(fr, 0.999)) / (2 * n); fT[i] = Math.min(fT[i], 1 - fr);
+      });
     });
     // camada absorvente: viscosidade cresce perto das aberturas e das entradas de vento nas bordas para amortecer vórtices e ondas de pressão
     // que chegam à fronteira (evita reflexões e instabilidade com refluxo)
@@ -223,6 +316,8 @@ var Cena = (function () {
     sol.bordas = { cima: b.cima === 'livre', baixo: b.baixo === 'livre', esquerda: b.esquerda === 'livre', direita: b.direita === 'livre' };
     sol.montarVizinhanca();
     if (sol.qParede) { if (cfg.contornoCurvo !== false) calcularQ(sol, elementos, esc); else sol.qParede.fill(0); }
+    // massa térmica, trocas pela terceira dimensão e pressão das aberturas (js/termica.js), quando carregado
+    if (typeof Termica !== 'undefined') sol.termica = Termica.preparar(sol, elementos, esc, cfg);
     return aviso;
   }
 
@@ -238,7 +333,7 @@ var Cena = (function () {
     // usa só o tipo das células (não a vizinhança do núcleo), para poder rodar na grade da interface
     var nx = sol.nx, ny = sol.ny, N = sol.N, dx = esc.dx, Q = sol.qParede, tipo = sol.tipo;
     var EX = LBM.EX, EY = LBM.EY, cand = [];
-    elementos.forEach(function (e) { if (SOLIDOS[e.tipo]) cand.push({ e: e, b: caixa(e, dx) }); });
+    elementos.forEach(function (e) { if (SOLIDOS[e.tipo] && !faixa3D(e, esc).parcial) cand.push({ e: e, b: caixa(e, dx) }); });
     function solido(x, y) {
       for (var c = 0; c < cand.length; c++) {
         var b = cand[c].b;
@@ -274,7 +369,7 @@ var Cena = (function () {
       if (e.tipo !== 'fonte' || e.fechada) return;
       var mod = 1 + (e.rajada || 0) * Math.sin(2 * Math.PI * tempo / Math.max(0.05, e.periodo || 4));
       var ang0 = e.ang + (e.giro || 0) * Math.sin(2 * Math.PI * tempo / Math.max(0.05, e.periodo || 4));
-      var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+      var L = Math.hypot(e.x2 - e.x1, e.y2 - e.y1), fr3 = faixa3D(e, esc).fracao;
       if (e.turb) { // fases evoluem com escala de tempo ~ 0,5 m / velocidade
         if (!e._fases) Object.defineProperty(e, '_fases', { value: [Math.random(), Math.random(), Math.random()], enumerable: false, writable: true });
         var passo = Math.sqrt(esc.dt * e.vel / 0.5) * 0.5;
@@ -298,7 +393,8 @@ var Cena = (function () {
           // turbulência: flutuação suave no espaço e no tempo (3 modos com fases em passeio aleatório)
           var ft = 0;
           if (e.turb) { var fs = e._fases; for (var m = 0; m < 3; m++) ft += Math.sin(2 * Math.PI * ((m + 1) * s * L / 0.5 + fs[m])) / 1.7; }
-          var U = e.vel * mod * perfil * (1 + (e.turb || 0) * ft);
+          // na planta ou no corte, a velocidade imposta é a média na espessura: U vezes a fração aberta da saída
+          var U = e.vel * mod * perfil * (1 + (e.turb || 0) * ft) * fr3;
           var a = ang * Math.PI / 180;
           sol.fu[i] = U * Math.cos(a) * k; sol.fv[i] = -U * Math.sin(a) * k; // ângulo matemático (anti-horário), y da grade para baixo
         }
@@ -339,7 +435,7 @@ var Cena = (function () {
    *   fresta fechada:     o desenho deixa ar entre duas células vizinhas, mas a grade marcou as duas como sólido,
    *                       e essa passagem perdida ligaria duas bocas. */
   var CELULAS_MIN = 3;
-  function analisarResolucao(sol, elementos, dx) {
+  function analisarResolucao(sol, elementos, dx, cfg) {
     var nx = sol.nx, ny = sol.ny, N = nx * ny, tipo = sol.tipo, b = sol.bordas || {};
     var SOL = LBM.SOLIDO, FLU = LBM.FLUIDO, nmin = CELULAS_MIN, i, x, y;
     var r = { minimo: nmin, dx: dx, objetos: [], porElemento: {}, frestas: [], vazamentos: [] };
@@ -347,7 +443,7 @@ var Cena = (function () {
     // objetos: ocupação própria de cada sólido
     var marca = new Int32Array(N).fill(-1);
     elementos.forEach(function (e, id) {
-      if (!SOLIDOS[e.tipo]) return;
+      if (!SOLIDOS[e.tipo] || parcial(e, cfg)) return; // objetos parciais não são sólido na grade
       var bb = caixa(e, dx);
       var x0 = Math.max(0, Math.floor(bb[0] / dx) - 1), x1 = Math.min(nx - 1, Math.ceil(bb[2] / dx) + 1);
       var y0 = Math.max(0, Math.floor(bb[1] / dx) - 1), y1 = Math.min(ny - 1, Math.ceil(bb[3] / dx) + 1);
@@ -393,7 +489,7 @@ var Cena = (function () {
     // frestas fechadas: entre duas células sólidas vizinhas (ou entre uma célula sólida e uma borda fechada)
     // o desenho deixa ar livre, mas a grade marcou as duas como sólido. Só contam as que ligam duas bocas.
     var cand = [];
-    elementos.forEach(function (e) { if (SOLIDOS[e.tipo]) cand.push({ e: e, b: caixa(e, dx) }); });
+    elementos.forEach(function (e) { if (SOLIDOS[e.tipo] && !parcial(e, cfg)) cand.push({ e: e, b: caixa(e, dx) }); });
     var dono = sol.dono;
     function livre(px, py, d1, d2) { // d1, d2: donos das duas células, testados primeiro
       if (d1 >= 0 && ocupa(elementos[d1], px, py, dx)) return false;
@@ -510,7 +606,7 @@ var Cena = (function () {
   // passos da rampa de partida das fontes: alguns tempos de travessia acústica do domínio (c_s = 1/sqrt(3))
   function passosRampa(sol) { return Math.round(4 * Math.sqrt(3) * Math.max(sol.nx, sol.ny)); }
 
-  return { analisarResolucao: analisarResolucao, CELULAS_MIN: CELULAS_MIN, propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, calcularQ: calcularQ, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
+  return { faixa3D: faixa3D, parcial: parcial, zeta: zeta, espessura3D: espessura3D, analisarResolucao: analisarResolucao, CELULAS_MIN: CELULAS_MIN, propriedadesAr: propriedadesAr, passosRampa: passosRampa, escalas: escalas, rasterizar: rasterizar, calcularQ: calcularQ, atualizarFontes: atualizarFontes, caixa: caixa, ocupa: ocupa, distSeg: distSeg,
     alturaProjetada: alturaProjetada, SOLIDOS: SOLIDOS, U_REDE: U_REDE, TAU_MIN: TAU_MIN };
 })();
 if (typeof module !== 'undefined') module.exports = Cena;

@@ -14,10 +14,9 @@
  * domínio ocupada, e e.z0, e.z1 a faixa total. Um tampo de mesa, por exemplo, ocupa só w de 0,72 a 0,75 m
  * na planta, e os pés de uma cama, só os cantos. Veja o LEIAME.md, seção 2.11.
  *
- * Calor: cada modelo que aquece traz a potência sensível P (W) entregue ao ar e a área de troca A (m²).
- * Enquanto a superfície do sólido tiver temperatura imposta, ela é estimada por um balanço de convecção:
- * T_s = T_ar + f_conv P / (h A), com a fração convectiva f_conv e o coeficiente de convecção natural h
- * (W/m² K). Fontes no LEIAME.md.
+ * Calor: cada modelo que aquece traz a potência sensível P (W), entregue ao ar como carga interna, a área de troca
+ * A (m²), o material e a massa, usados pela térmica dos objetos (js/termica.js, LEIAME seção 1.3). Fontes no
+ * LEIAME.md, seção 2.11.
  *
  * Não usa APIs do navegador: funciona na página, no Web Worker e no Node.js. */
 var Objetos = (function () {
@@ -32,14 +31,14 @@ var Objetos = (function () {
   function par(f) { return [f(-1), f(1)]; } // peça repetida dos dois lados (y negativo e positivo)
 
   // ---------------- modelos ----------------
-  // calor: P = potência total (W), sens = parcela sensível (W), conv = fração convectiva da parcela sensível,
-  // A = área de troca (m²), h = coeficiente de convecção natural (W/m² K). Valores e fontes no LEIAME.md.
+  // calor: P = potência total (W), sens = parcela sensível (W, a que aquece o ar), A = área de troca (m²).
+  // Valores e fontes no LEIAME.md, seção 2.11.
   var PESSOA = 'Corpo adulto com 1,70 m de estatura, perto do percentil 50 de adultos (Tilley, 2002; Panero e Zelnik, 1979).';
   var M = {
     'pessoa-em-pe': {
       nome: 'Pessoa em pé', cor: '#e8c4a0', material: 'corpo', massa: 70,
       descricao: PESSOA + ' Em pé, atividade leve: cerca de 130 W no total, 75 W sensíveis (ASHRAE, 2017, cap. 18, tab. 1).',
-      calor: { P: 130, sens: 75, conv: 0.42, A: 1.9, h: 3.4 },
+      calor: { P: 130, sens: 75, A: 1.9 },
       pecas: [].concat(
         par(function (s) { return cil('z', 0, 0.1 * s, 0.43, 0.075, 0.075, 0.43); }),        // pernas
         par(function (s) { return caixa(-0.06, 0.2, 0.1 * s - 0.045, 0.1 * s + 0.045, 0, 0.07); }), // pés
@@ -51,7 +50,7 @@ var Objetos = (function () {
     'pessoa-sentada': {
       nome: 'Pessoa sentada', cor: '#e8c4a0', material: 'corpo', massa: 70,
       descricao: PESSOA + ' Sentada, com o assento a 0,45 m; use junto com a cadeira. Em repouso ou trabalho leve: cerca de 100 W no total, 70 W sensíveis (ASHRAE, 2017, cap. 18, tab. 1).',
-      calor: { P: 100, sens: 70, conv: 0.42, A: 1.8, h: 3.3 },
+      calor: { P: 100, sens: 70, A: 1.8 },
       pecas: [].concat(
         par(function (s) { return cil('x', 0.17, 0.1 * s, 0.53, 0.23, 0.08, 0.075); }),       // coxas
         par(function (s) { return cil('z', 0.4, 0.1 * s, 0.29, 0.06, 0.06, 0.23); }),         // canelas
@@ -65,7 +64,7 @@ var Objetos = (function () {
     'pessoa-deitada': {
       nome: 'Pessoa deitada', cor: '#e8c4a0', material: 'corpo', massa: 70, sobre: true,
       descricao: PESSOA + ' Deitada de costas, com a cabeça em x negativo. Ponha sobre a cama. Dormindo: 0,7 met, cerca de 40 W/m² ou 70 W no total (ASHRAE, 2017, cap. 9, tab. 4); a parcela sensível de 50 W é estimada.',
-      calor: { P: 70, sens: 50, conv: 0.42, A: 1.0, h: 3.0 }, // cerca de metade do corpo encostada no colchão ou coberta
+      calor: { P: 70, sens: 50, A: 1.0 }, // cerca de metade do corpo encostada no colchão ou coberta
       pecas: [].concat(
         [eli(-0.76, 0, 0.18, 0.115, 0.08, 0.1)],                                              // cabeça, apoiada num travesseiro de 8 cm
         [cil('x', -0.33, 0, 0.11, 0.3, 0.17, 0.11), eli(-0.6, 0, 0.1, 0.08, 0.23, 0.09)],      // tronco e ombros
@@ -128,25 +127,25 @@ var Objetos = (function () {
     'notebook': {
       nome: 'Notebook', cor: '#c9ced8', material: 'eletronico', massa: 2, sobre: true,
       descricao: 'Notebook de 15 polegadas aberto: base de 0,36 × 0,25 × 0,02 m e tela de 0,22 m de altura, representada na vertical. Ponha sobre a mesa. Em uso comum, cerca de 30 W (de 15 a 60 W, conforme a carga; Hosni e Beck, 2010).',
-      calor: { P: 30, sens: 30, conv: 0.8, A: 0.25, h: 5 },
+      calor: { P: 30, sens: 30, A: 0.25 },
       pecas: [caixa(-0.125, 0.125, -0.18, 0.18, 0, 0.02), caixa(-0.125, -0.115, -0.18, 0.18, 0.02, 0.24)]
     },
     'monitor': {
       nome: 'Monitor', icone: 'frente', cor: '#c9ced8', material: 'eletronico', massa: 4, sobre: true,
       descricao: 'Monitor LCD de 24 polegadas (painel de 0,54 × 0,33 m) sobre pé. Ponha sobre a mesa. Cerca de 30 W ligado (de 20 a 60 W conforme o modelo e o brilho; Hosni e Beck, 2010).',
-      calor: { P: 30, sens: 30, conv: 0.8, A: 0.4, h: 5 },
+      calor: { P: 30, sens: 30, A: 0.4 },
       pecas: [caixa(-0.09, 0.09, -0.11, 0.11, 0, 0.015), caixa(-0.05, -0.02, -0.03, 0.03, 0.015, 0.14), caixa(-0.05, 0, -0.27, 0.27, 0.12, 0.45)]
     },
     'televisor': {
       nome: 'Televisor', icone: 'frente', cor: '#c9ced8', material: 'eletronico', massa: 12, sobre: true,
       descricao: 'Televisor LED de 50 polegadas (painel de 1,12 × 0,65 m) sobre pé. Ponha sobre o rack. Cerca de 80 W ligado (estimativa: valor típico de etiquetas de consumo para esse tamanho).',
-      calor: { P: 80, sens: 80, conv: 0.7, A: 1.4, h: 4 },
+      calor: { P: 80, sens: 80, A: 1.4 },
       pecas: [caixa(-0.11, 0.11, -0.2, 0.2, 0, 0.02), caixa(-0.04, -0.01, -0.04, 0.04, 0.02, 0.1), caixa(-0.05, 0.03, -0.56, 0.56, 0.08, 0.73)]
     },
     'aquecedor-oleo': {
       nome: 'Aquecedor a óleo', cor: '#d9dde4', material: 'eletronico', massa: 9,
       descricao: 'Radiador elétrico a óleo de 0,60 m de comprimento, 0,15 m de largura e 0,65 m de altura, sobre rodízios. Na potência máxima, 1500 W.',
-      calor: { P: 1500, sens: 1500, conv: 0.6, A: 2.5, h: 7 },
+      calor: { P: 1500, sens: 1500, A: 2.5 },
       pecas: [].concat([caixa(-0.3, 0.3, -0.075, 0.075, 0.1, 0.65)],
         par(function (s) { return eli(0.25 * s, 0, 0.04, 0.035, 0.035, 0.04); }),
         [caixa(-0.3, 0.3, -0.13, 0.13, 0.06, 0.1)].map(function (p) { p.r[0] = 0.04; p.c[0] = 0; return p; })) // base dos rodízios
@@ -261,24 +260,20 @@ var Objetos = (function () {
   // topo (maior w) do objeto no ponto (x, y), ou -Infinity fora dele; serve para apoiar um objeto sobre outro na planta
   function topo(e, x, y) { var F = faixas(e, x, y); return F.length ? F[F.length - 1][1] : -Infinity; }
 
-  // ---------------- calor ----------------
-  // Elevação da temperatura da superfície sobre o ar por convecção natural: f_conv P / (h A), em kelvin.
-  function elevacao(m, P) { var q = m.calor; return q ? q.conv * P / (q.h * q.A) : 0; }
-  function tempSuperficie(e, T0) { var m = M[e.modelo]; return Math.round((T0 + elevacao(m, e.potencia || 0)) * 10) / 10; }
-
   /* Elemento novo do modelo id na posição (x, y) da vista. Na planta, (x, y) é o centro da planta do objeto;
    * no corte, x é o centro e y é o piso do objeto. espessura: extensão do domínio na terceira dimensão (m). */
-  function novo(id, vista, x, y, T0, espessura) {
+  function novo(id, vista, x, y, espessura) {
     var m = M[id], e = { tipo: 'objeto', modelo: id, nome: m.nome, vista: vista, cx: x, cy: y, rot: 0, espelhar: false };
     if (vista === 'planta') e.base = 0; else { e.lado = 'lado'; e.prof = Math.round((espessura > 0 ? espessura / 2 : m.dim[1] / 2) * 1000) / 1000; }
     if (m.material) e.material = m.material;
     if (m.massa) e.massa = m.massa;
-    if (m.calor) { e.potencia = m.calor.sens; e.areaTroca = m.calor.A; e.temp = tempSuperficie(e, T0); } else e.temp = null;
+    if (m.calor) { e.potencia = m.calor.sens; e.areaTroca = m.calor.A; }
+    e.temp = null; // superfície sem temperatura imposta: o calor entra pela potência (LEIAME, seção 1.3)
     atualizarExtensao(e);
     return e;
   }
 
   return { MODELOS: M, CATEGORIAS: CATEGORIAS, formas: formas, ocupa: ocupa, faixas: faixas, fracao: fracao, topo: topo,
-    caixa: caixaObjeto, atualizarExtensao: atualizarExtensao, novo: novo, tempSuperficie: tempSuperficie, elevacao: elevacao };
+    caixa: caixaObjeto, atualizarExtensao: atualizarExtensao, novo: novo };
 })();
 if (typeof module !== 'undefined') module.exports = Objetos;
