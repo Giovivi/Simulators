@@ -32,6 +32,7 @@ Com ele dá para:
 | `js/vetorial.js` | leitura de plantas DXF e montagem da planta vetorial (seção 2.10) |
 | `js/svg.js` | leitura de plantas SVG pelo próprio navegador (seção 2.10) |
 | `js/medidas.js` | pontos notáveis dos objetos, encaixe na grade e em objetos, textos de medida |
+| `js/objetos.js` | biblioteca de objetos prontos (pessoas, móveis e aparelhos) descritos em 3D (seção 2.11) |
 | `js/app.js` | interface: ferramentas, painel, pedidos de passos ao motor e desenho |
 | `../../comum/plataforma.js` | funções compartilhadas do aplicativo: salvar arquivos e pedir valores numéricos |
 | `capa.png` | imagem do cartão na tela inicial |
@@ -41,6 +42,7 @@ Com ele dá para:
 | `validacao/dxf.js` | confere a leitura de DXF (unidades, camadas, blocos, arcos) e a conversão em sólidos; roda no CI |
 | `exemplos/planta-exemplo.dxf` | planta pequena em DXF para testar a importação (gerada por `validacao/dxf.js`) |
 | `validacao/resolucao.js` | confere a análise do que a grade enxerga (seção 2.9) em casos com resposta conhecida |
+| `validacao/objetos.js` | confere tamanhos, projeções, faixas na terceira dimensão e calor dos objetos prontos (seção 2.11); roda no CI |
 
 ## 1. Modelo físico
 
@@ -253,6 +255,45 @@ As camadas começam em *Linhas*, exceto as desligadas ou congeladas no arquivo e
 
 **Conferência.** `validacao/dxf.js` monta um DXF com paredes de duas faces, porta, pilar com canto em arco de polilinha, blocos inseridos com rotação, escala e espelhamento, cotas, texto e uma camada desligada, e confere a unidade, as camadas, a herança da camada 0, a geometria dos blocos (erro de $10^{-12}$ mm), o raio do arco de polilinha, os modos padrão e, na grade do LBM, que o ar da sala chega ao exterior pela porta só quando a camada das portas é ignorada. Roda com `npm run validar:dxf` e no CI.
 
+### 2.11 Objetos prontos (pessoas, móveis e aparelhos)
+
+As categorias *Pessoas*, *Móveis* e *Aparelhos* da barra da esquerda abrem, ao passar o mouse, a lista de modelos. Um clique escolhe o modelo e outro clique na cena o põe ali, em tamanho real.
+
+**Modelo 3D, vista 2D.** O ambiente simulado é tridimensional; só a vista é plana. Por isso cada modelo é descrito em 3D, em metros, por peças simples: caixas, elipsoides e cilindros com eixo paralelo a um dos eixos do objeto (x para a frente, y para o lado, z para cima a partir do piso). Na tela aparece a projeção das peças no plano da vista: na planta (vista de cima), o contorno visto de cima, que pode girar em torno do eixo vertical; no corte (vista vertical), a silhueta vista de lado ou de frente, sempre com a altura na vertical da tela, já que a gravidade fixa o que é para cima. A terceira dimensão, perpendicular à tela, não é descartada: o elemento guarda a faixa total que o objeto ocupa nela (`z0` e `z1`, em metros) e, ponto a ponto, a função `Objetos.faixas` dá os trechos ocupados. Na planta, essa dimensão é a altura acima do piso: o tampo de uma escrivaninha ocupa de 0,72 a 0,75 m e, sob ele, o ar passa. No corte, é a profundidade a partir da face da frente do ambiente: o colchão de casal ocupa 1,38 m dela, e os pés da cama, só 8 cm de cada lado. Para uma peça curva, o trecho é a corda da reta perpendicular à tela dentro dela: $2 r_k \sqrt{1 - d^2}$, em que $r_k$ é o semieixo na direção perpendicular e $d$ é a distância ao centro (ou ao eixo do cilindro) normalizada pelos semieixos no plano. `Objetos.fracao` divide o total pela espessura do domínio nessa direção.
+
+**Como o cálculo usa a forma.** A projeção é o que a grade marca como sólido. Enquanto o domínio for tratado como extrusão infinita na terceira dimensão (seção 5, item 1), um objeto age como se ocupasse a espessura inteira: uma cama na planta funciona como um bloco do piso ao teto. As faixas e a fração ocupada servem para que o cálculo trate a ocupação parcial, em que o ar passa por cima, por baixo ou pelos lados do objeto. Os nomes dos campos (`z0`, `z1`, `potencia`, `material`, `massa`, `areaTroca`) são os mesmos usados para qualquer sólido.
+
+**Onde o objeto fica.** No corte, o objeto desce a partir do ponto clicado até apoiar no piso (a borda de baixo) ou na superfície de outro sólido: para cada coluna de largura $\Delta x$ sob o objeto, o ponto mais baixo dele desce até a primeira célula sólida, e o objeto para no primeiro contato. Assim um notebook clicado acima da mesa fica sobre o tampo, e a pessoa deitada, sobre o colchão. Se o clique cai dentro de um sólido, o objeto sobe até ficar sobre ele. Na planta, aparelhos e a pessoa deitada recebem como altura da base o topo do objeto embaixo do ponto clicado (0,75 m sobre a escrivaninha, 0,62 m sobre a cama). A altura da base, a profundidade e a face que fica de frente para o corte podem ser mudadas no painel.
+
+**Calor.** O calor de pessoas e aparelhos é dado pela potência sensível $P$ (W). O calor latente, isto é, o vapor de água da respiração e da pele, não aquece o ar e fica de fora. Enquanto os sólidos trocam calor com o ar por temperatura de superfície imposta (seção 2.4), a temperatura da superfície é estimada por um balanço de convecção natural em regime permanente:
+
+$$T_s = T_{ar} + \frac{f_{conv}\,P}{h\,A}$$
+
+em que $f_{conv}$ é a fração da potência sensível que sai por convecção (o resto sai por radiação, que o simulador não trata; seção 5, item 5), $A$ é a área de troca e $h$ é o coeficiente de convecção natural. Para pessoas, $f_{conv} = 0{,}42$, pois cerca de 58 % do calor sensível de um ocupante sai por radiação com o ar quase parado (ASHRAE, 2017, cap. 18, nota da tabela 1); $A$ é a área corporal de cerca de 1,8 m² (fórmula de DuBois) acrescida da roupa e reduzida, na pessoa deitada, à metade exposta ao ar; $h \approx 3{,}3$ W/(m² K) sentada e $3{,}4$ W/(m² K) em pé, valores medidos em manequim térmico com ar parado (de Dear et al., 1997). Para aparelhos eletrônicos, a maior parte do calor sai por convecção, $f_{conv}$ de 0,7 a 0,8 (Hosni et al., 1999), com $h \approx 4$ a 5 W/(m² K), dentro da faixa da convecção natural em gases (Incropera et al., 2007, tab. 1.1). A temperatura estimada acompanha a temperatura do ar do ambiente e a potência; digitada à mão, deixa de ser recalculada. Em 2D, a superfície com $T_s$ fixa troca com o ar um fluxo de calor por área próximo do real, pois $h$ é o mesmo; a potência total do objeto no cálculo depende do perímetro da forma na vista e da espessura do domínio, e não é imposta.
+
+**Modelos.** Medidas em metros; a base é dada pelas duas medidas horizontais.
+
+| Modelo | Base | Altura | Potência sensível | $T_s - T_{ar}$ | Fontes |
+|---|---|---|---|---|---|
+| Pessoa em pé | 0,56 × 0,32 | 1,70 | 75 W (130 W no total) | 4,9 K | estatura perto do percentil 50 de adultos (Tilley, 2002; Panero e Zelnik, 1979); calor: ASHRAE (2017), cap. 18, tab. 1, em pé, atividade leve |
+| Pessoa sentada | 0,80 × 0,56 | 1,33 | 70 W (100 W no total) | 4,9 K | assento a 0,45 m (Panero e Zelnik, 1979); calor: ASHRAE (2017), cap. 18, tab. 1, sentado, em repouso ou trabalho leve |
+| Pessoa deitada | 1,77 × 0,56 | 0,22 | 50 W (70 W no total) | 7,0 K | sono: 0,7 met = 40 W/m² (ASHRAE, 2017, cap. 9, tab. 4) × 1,8 m²; parcela sensível estimada |
+| Cama de casal | 1,93 × 1,44 | 1,10 (colchão a 0,62) | sem calor | | colchão de casal padrão 1,38 × 1,88 m, base box, vão de 0,10 m |
+| Cama de solteiro | 1,93 × 0,94 | 1,00 (colchão a 0,62) | sem calor | | colchão de solteiro padrão 0,88 × 1,88 m |
+| Guarda-roupa | 1,60 × 0,58 | 2,20 | sem calor | | |
+| Criado-mudo | 0,46 × 0,40 | 0,55 | sem calor | | |
+| Escrivaninha | 1,20 × 0,60 | 0,75 | sem calor | | tampo a 0,75 m (Panero e Zelnik, 1979) |
+| Cadeira | 0,45 × 0,45 | 0,90 (assento a 0,45) | sem calor | | Panero e Zelnik (1979) |
+| Rack de TV | 1,60 × 0,40 | 0,50 | sem calor | | |
+| Notebook | 0,36 × 0,25 | 0,24 | 30 W (15 a 60 W) | 19 K | Hosni e Beck (2010) |
+| Monitor de 24" | 0,54 × 0,18 | 0,45 | 30 W (20 a 60 W) | 12 K | Hosni e Beck (2010) |
+| Televisor de 50" | 1,12 × 0,22 | 0,73 | 80 W | 10 K | estimativa a partir de etiquetas de consumo |
+| Aquecedor a óleo | 0,60 × 0,26 | 0,65 | 1500 W (potência máxima) | 51 K | $f_{conv}$, $A$ e $h$ estimados |
+
+Os móveis não têm fonte de calor: a superfície deles é isolada (sem fluxo de calor), a menos que se ligue *Temperatura fixa*. A tela do notebook, inclinada no objeto real, é representada na vertical, porque as peças só podem ficar alinhadas aos eixos.
+
+**Conferência.** `validacao/objetos.js` confere os tamanhos de referência, a projeção na planta e no corte (com o objeto girado), as faixas do tampo da mesa e dos pés da cama, a corda da cabeça (elipsoide) no centro e a 60 % do raio, o apoio do notebook sobre a mesa e a temperatura de superfície estimada. Roda com `npm run validar:objetos` e no CI.
+
 ## 3. Unidades e escalas
 
 A grade tem $N_x$ células na largura, então $\Delta x = L_x/N_x$. O passo de tempo é escolhido para que a maior velocidade das saídas de ar, $U_{max}$, corresponda a $u_{rede} = 0{,}08\,f$ em unidades de rede (Mach de rede de cerca de 0,14):
@@ -429,14 +470,18 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 
 - Arpino, F.; Grossi, G.; Cortellessa, G.; Mikszewski, A.; Morawska, L.; Buonanno, G.; Stabile, L. (2022). Risk of SARS-CoV-2 in a car cabin assessed through 3D CFD simulations. arXiv:2201.09958.
 - Autodesk (2012). *AutoCAD 2012 DXF Reference*. San Rafael: Autodesk. Seções HEADER (variável $INSUNITS), TABLES (LAYER), BLOCKS e ENTITIES.
+- ASHRAE (2017). *ASHRAE Handbook: Fundamentals*. Atlanta: ASHRAE. Cap. 9 (conforto térmico, tab. 4: taxas metabólicas) e cap. 18 (cargas de resfriamento e aquecimento, tab. 1: calor liberado por ocupantes).
 - Bouzidi, M.; Firdaouss, M.; Lallemand, P. (2001). Momentum transfer of a Boltzmann-lattice fluid with boundaries. *Physics of Fluids*, 13(11), 3452-3459.
 - Chen, S.; Doolen, G. D. (1998). Lattice Boltzmann method for fluid flows. *Annual Review of Fluid Mechanics*, 30, 329-364.
+- de Dear, R. J.; Arens, E.; Hui, Z.; Oguro, M. (1997). Convective and radiative heat transfer coefficients for individual human body segments. *International Journal of Biometeorology*, 40(3), 141-156.
 - de Vahl Davis, G. (1983). Natural convection of air in a square cavity: a bench mark numerical solution. *International Journal for Numerical Methods in Fluids*, 3(3), 249-264.
 - Fox, R. W.; McDonald, A. T.; Pritchard, P. J. (2011). *Introdução à Mecânica dos Fluidos*. 7. ed. LTC.
 - Ginzburg, I.; Verhaeghe, F.; d'Humières, D. (2008). Two-relaxation-time lattice Boltzmann scheme: about parametrization, velocity, pressure and mixed boundary conditions. *Communications in Computational Physics*, 3(2), 427-478.
 - Guo, Z.; Zheng, C.; Shi, B. (2002a). Discrete lattice effects on the forcing term in the lattice Boltzmann method. *Physical Review E*, 65, 046308.
 - Gray, D. D.; Giorgini, A. (1976). The validity of the Boussinesq approximation for liquids and gases. *International Journal of Heat and Mass Transfer*, 19(5), 545-551.
 - Haines, E. (1994). Point in polygon strategies. In: Heckbert, P. (ed.), *Graphics Gems IV*. Academic Press, 24-46.
+- Hosni, M. H.; Beck, B. T. (2010). *Updated Experimental Results for Heat Gain from Office Equipment in Buildings*. ASHRAE Research Project RP-1482, relatório final. Atlanta: ASHRAE.
+- Hosni, M. H.; Jones, B. W.; Xu, H. (1999). Experimental results for heat gain and radiant/convective split from equipment in buildings. *ASHRAE Transactions*, 105(2), 527-539.
 - Hou, S.; Sterling, J.; Chen, S.; Doolen, G. D. (1996). A lattice Boltzmann subgrid model for high Reynolds number flows. *Fields Institute Communications*, 6, 151-166.
 - Incropera, F. P.; DeWitt, D. P.; Bergman, T. L.; Lavine, A. S. (2007). *Fundamentals of Heat and Mass Transfer*. 6. ed. Wiley.
 - iSeeCars. 2021 Volkswagen Golf GTI dimensions. https://www.iseecars.com/car/2021-volkswagen-golf_gti-dimensions (acesso em 6 dez. 2026).
@@ -446,6 +491,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Ladd, A. J. C. (1994). Numerical simulations of particulate suspensions via a discretized Boltzmann equation. Part 1. Theoretical foundation. *Journal of Fluid Mechanics*, 271, 285-309.
 - Lehmann, M.; Krause, M. J.; Amati, G.; Sega, M.; Harting, J.; Gekle, S. (2022). Accuracy and performance of the lattice Boltzmann method with 64-bit, 32-bit, and customized 16-bit number formats. *Physical Review E*, 106, 015308.
 - Mei, R.; Yu, D.; Shyy, W.; Luo, L.-S. (2002). Force evaluation in the lattice Boltzmann method involving curved geometry. *Physical Review E*, 65, 041203.
+- Panero, J.; Zelnik, M. (1979). *Human Dimension and Interior Space*. Nova York: Whitney Library of Design.
 - Piegl, L.; Tiller, W. (1997). *The NURBS Book*. 2. ed. Springer.
 - Qian, Y. H.; d'Humières, D.; Lallemand, P. (1992). Lattice BGK models for Navier-Stokes equation. *Europhysics Letters*, 17(6), 479-484.
 - SAE International (2009). *J1100: Motor Vehicle Dimensions*. Warrendale: SAE.
@@ -455,6 +501,7 @@ O resultado serve para ver o caminho do ar e a estratificação térmica na cabi
 - Smagorinsky, J. (1963). General circulation experiments with the primitive equations. I. The basic experiment. *Monthly Weather Review*, 91(3), 99-164.
 - Succi, S. (2001). *The Lattice Boltzmann Equation for Fluid Dynamics and Beyond*. Oxford University Press.
 - Sutherland, W. (1893). The viscosity of gases and molecular force. *Philosophical Magazine*, 36(223), 507-531.
+- Tilley, A. R. (2002). *The Measure of Man and Woman: Human Factors in Design*. Ed. revisada. Nova York: Wiley.
 - Vanos, J. K.; Middel, A.; Poletti, M. N.; Selover, N. J. (2018). Evaluating the impact of solar radiation on pediatric heat balance within enclosed, hot vehicles. *Temperature*, 5(3), 276-292.
 - White, F. M. (2006). *Viscous Fluid Flow*. 3. ed. McGraw-Hill.
 - White, F. M. (2011). *Fluid Mechanics*. 7. ed. McGraw-Hill.
