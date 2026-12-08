@@ -31,4 +31,4 @@ O instalador fica em `src-tauri/target/release/bundle/`.
 npm run validar
 ```
 
-Roda o caso 2D-2 de Schäfer e Turek (1996) no núcleo do simulador de ar e imprime C_D, C_L e o número de Strouhal para comparar com a referência.
+Roda a validação do simulador de ar (cerca de 3 minutos): o caso 2D-2 de Schäfer e Turek (1996), que imprime C_D, C_L e o número de Strouhal para comparar com a referência; a conferência de que o cálculo no Web Worker dá o mesmo resultado que o cálculo direto; a leitura de plantas DXF; a análise da grade; e a cavidade aquecida de de Vahl Davis (1983). O CI roda a parte rápida (`npm run validar:ci`) em cada pull request. Detalhes e tabelas de resultado no [LEIAME](src/simuladores/simulador-de-ar/LEIAME.md).
