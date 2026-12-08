@@ -296,6 +296,8 @@ Os móveis não têm fonte de calor: a superfície deles é isolada (sem fluxo d
 
 ## 3. Unidades e escalas
 
+O cálculo, a cena salva e a tabela CSV usam unidades do SI: metros, segundos, m/s, Pa e °C para a temperatura. Na seção Visualização, as velocidades podem ser exibidas em km/h (legenda, rótulos na tela, painel e sonda); a conversão é só de exibição, $1\ \text{km/h} = 1000\ \text{m}/3600\ \text{s}$, isto é, o valor em km/h é o valor em m/s multiplicado por 3,6.
+
 A grade tem $N_x$ células na largura, então $\Delta x = L_x/N_x$. O passo de tempo é escolhido para que a maior velocidade das saídas de ar, $U_{max}$, corresponda a $u_{rede} = 0{,}08\,f$ em unidades de rede (Mach de rede de cerca de 0,14):
 
 $$\Delta t = \frac{\Delta x\,u_{rede}}{U_{max}},\qquad \nu_{rede} = \nu\frac{\Delta t}{\Delta x^2},\qquad \tau = 3\nu_{rede} + \tfrac12 .$$
