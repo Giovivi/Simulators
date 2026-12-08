@@ -304,8 +304,8 @@ var Termica = (function () {
         }
         for (k = 0; k < cel.length; k++) Ts[cel[k]] += dT[k];
       }
-      for (k = 0; k < cel.length; k++) T[cel[k]] = Ts[cel[k]] - T0; // para o mapa de temperatura
     }
+    for (k = 0; k < cel.length; k++) T[cel[k]] = Ts[cel[k]] - T0; // para o mapa de temperatura
 
     // 2. paredes 1D (faces fora do plano e bordas)
     var np = p.pCel.length;
