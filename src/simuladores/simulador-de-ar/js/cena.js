@@ -5,6 +5,7 @@ var Cena = (function () {
   var U_REDE = 0.08; // velocidade de rede para a maior velocidade de referência (Mach de rede 0,14)
   var TAU_MIN = 0.51; // padrão para o escoamento; um cenário pode pedir menos (cfg.tauMin) com LES ligado
   var TAUT_MIN = 0.51; // temperatura (D2Q5 instável perto de 0,5 com advecção)
+  var Obj = typeof Objetos !== 'undefined' ? Objetos : typeof require !== 'undefined' ? require('./objetos.js') : null; // objetos prontos (js/objetos.js)
 
   function distSeg(px, py, x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1, L2 = dx * dx + dy * dy, t = L2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / L2 : 0;
@@ -43,10 +44,11 @@ var Cena = (function () {
         var mx = Math.floor((x - e.x0) / e.esc), my = Math.floor((y - e.y0) / e.esc);
         return mx >= 0 && my >= 0 && mx < e.mw && my < e.mh && e.dados[my * e.mw + mx] === 1;
       case 'vetorial': return ocupaVetorial(e, x, y, dx);
+      case 'objeto': return Obj.ocupa(e, x, y);
     }
     return false;
   }
-  var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1, vetorial: 1 };
+  var SOLIDOS = { circulo: 1, retangulo: 1, parede: 1, poligono: 1, pincel: 1, mascara: 1, vetorial: 1, objeto: 1 };
 
   /* Planta vetorial importada (js/vetorial.js): as linhas das camadas ativas viram sólidos de espessura e.esp
    * (no mínimo cerca de 1,5 célula, como a parede, para o ar não vazar pelas diagonais) e, nas camadas em modo
@@ -286,10 +288,10 @@ var Cena = (function () {
       if (!lista.length) return;
       var n = Math.max(1, 4 * lista.length / P);
       // objetos da biblioteca (js/objetos.js) dizem a fração ocupada ponto a ponto; os demais usam a faixa z0, z1
-      var porPonto = typeof Objetos !== 'undefined' && e.tipo === 'objeto' && Objetos.fracao;
+      var porPonto = Obj && e.tipo === 'objeto' && Obj.fracao;
       lista.forEach(function (i) {
         if (sol.tipo[i] !== LBM.FLUIDO) return;
-        var fr = porPonto ? Objetos.fracao(e, (i % nx + 0.5) * dx, ((i / nx | 0) + 0.5) * dx, o.f.H) : o.f.fracao;
+        var fr = porPonto ? Obj.fracao(e, (i % nx + 0.5) * dx, ((i / nx | 0) + 0.5) * dx, o.f.H) : o.f.fracao;
         if (!(fr > 0)) return;
         arr[i] += zeta(1 - Math.min(fr, 0.999)) / (2 * n); fT[i] = Math.min(fT[i], 1 - fr);
       });
@@ -413,6 +415,7 @@ var Cena = (function () {
       case 'mascara': return [e.x0, e.y0, e.x0 + e.mw * e.esc, e.y0 + e.mh * e.esc];
       case 'vetorial': var cv = indiceVetorial(e, dx || 0).caixa; return [e.x0 + cv[0] * e.esc, e.y0 + cv[1] * e.esc, e.x0 + cv[2] * e.esc, e.y0 + cv[3] * e.esc];
       case 'sonda': return [e.x, e.y, e.x, e.y];
+      case 'objeto': return Obj.caixa(e);
     }
     return [0, 0, 0, 0];
   }
