@@ -40,7 +40,7 @@
   function gravarEncaixe() { try { localStorage.setItem('simuladorAr.encaixe', JSON.stringify(E.encaixe)); } catch (err) { /* sem armazenamento local */ } }
 
   var NOMES = { roda: 'Roda (só desenho)', fonte: 'Saída de ar', abertura: 'Abertura', parede: 'Parede', vao: 'Vão (porta/janela)', circulo: 'Círculo', retangulo: 'Retângulo',
-    poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', vetorial: 'Planta vetorial', sonda: 'Sonda' };
+    poligono: 'Polígono', pincel: 'Desenho livre', mascara: 'Planta importada', vetorial: 'Planta vetorial', sonda: 'Sonda', objeto: 'Objeto' };
 
   var ICONES = {
     selecionar: '<path d="M6 3l12 9-5 1 3 7-3 1-3-7-4 4z"/>',
@@ -55,12 +55,15 @@
     sonda: '<circle cx="12" cy="12" r="3"/><path d="M12 3v5m0 8v5M3 12h5m8 0h5" fill="none"/>',
     borracha: '<path d="M8 19h11M5 14l8-8 6 6-6 6H9z"/>',
     importar: '<path d="M4 4h16v16H4z" fill="none"/><path d="M4 12h7v8M11 4v5h9" fill="none"/>',
-    importarPerfil: '<path d="M2 16h20v-3l-3-1-3-4H8l-3 4-3 1z" fill="none"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>'
+    importarPerfil: '<path d="M2 16h20v-3l-3-1-3-4H8l-3 4-3 1z" fill="none"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
+    pessoas: '<circle cx="12" cy="5" r="2.6"/><path d="M8.5 21v-8.5c0-2 1.5-3.5 3.5-3.5s3.5 1.5 3.5 3.5V21" fill="none" stroke-width="2.4"/>',
+    moveis: '<path d="M3 19V8m0 5h18v6M3 13v-2h7v2" fill="none" stroke-width="2"/><path d="M10 13v-3h9a2 2 0 0 1 2 2v1" fill="none" stroke-width="2"/>',
+    aparelhos: '<path d="M5 15V6h14v9" fill="none" stroke-width="2"/><path d="M2.5 15h19l-1.5 3H4z" stroke-width="1.2"/>'
   };
   var FERRAMENTAS = [
     ['selecionar', 'Selecionar', 'V'], null, ['fonte', 'Saída de ar', 'F'], ['abertura', 'Abertura', 'A'], null,
     ['parede', 'Parede', 'P'], ['vao', 'Vão', 'O'], ['circulo', 'Círculo', 'C'], ['retangulo', 'Retângulo', 'R'],
-    ['poligono', 'Polígono', 'G'], ['pincel', 'Desenho livre', 'D'], null, ['sonda', 'Sonda', 'S'], ['borracha', 'Apagar', 'E'], null,
+    ['poligono', 'Polígono', 'G'], ['pincel', 'Desenho livre', 'D'], null, ['@objetos'], null, ['sonda', 'Sonda', 'S'], ['borracha', 'Apagar', 'E'], null,
     ['importar', 'Importar planta', 'I'], ['importarPerfil', 'Importar veículo', 'K']
   ];
   var DICAS = {
@@ -181,6 +184,7 @@
   function espelhar(horizontal) {
     var ids = selecionados(); if (!ids.length) return;
     if (ids.some(function (id) { return E.elementos[id].tipo === 'mascara'; })) { avisar('A planta importada não pode ser espelhada; espelhe a imagem antes de importar.', true); return; }
+    if (!horizontal && ids.some(function (id) { var o = E.elementos[id]; return o.tipo === 'objeto' && o.vista !== 'planta'; })) { avisar('No corte, a vertical é a da gravidade: um objeto pronto não pode ficar de cabeça para baixo.', true); return; }
     var b = caixaSelecao(ids), c = horizontal ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
     guardarHistorico(true);
     ids.forEach(function (id) { espelharEm(E.elementos[id], horizontal, c); });
@@ -202,6 +206,8 @@
     if ('cx' in e) { if (horizontal) e.cx = ref(e.cx); else e.cy = ref(e.cy); } // círculo, retângulo e roda: o centro
     if (e.tipo === 'sonda') { if (horizontal) e.x = ref(e.x); else e.y = ref(e.y); }
     if (e.tipo === 'retangulo') e.rot = normAng(-(e.rot || 0));
+    // objeto pronto: espelha o modelo e troca o ângulo, R(θ)M vira R(-θ)M' (esquerda-direita) ou R(180° - θ)M' (cima-baixo, só na planta)
+    if (e.tipo === 'objeto') { e.espelhar = !e.espelhar; if (e.vista === 'planta') e.rot = normAng(horizontal ? -(e.rot || 0) : 180 - (e.rot || 0)); }
     // a oscilação da direção (giro) não troca de sinal: a reflexão só a defasa de meio período
     if (e.tipo === 'fonte') e.ang = normAng(horizontal ? 180 - e.ang : -e.ang);
   }
@@ -768,6 +774,47 @@
     var t = 0.5 + 0.5 * (temp - T0) / dmax, c = Visual.cor('termica', t < 0.5 ? Math.min(Math.max(t, 0.12), 0.32) : Math.max(Math.min(t, 0.86), 0.68));
     return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
   }
+  /* Objeto pronto: projeção das peças preenchida com a cor do modelo (peças sobrepostas ficam mais escuras,
+   * o que dá ideia de volume) e contorno da união das peças. O contorno segue as mesmas cores dos outros
+   * sólidos: branco tracejado quando selecionado, paleta térmica quando tem temperatura própria. */
+  function caminhoForma(c, q) {
+    var p = paraTela(q.cx, q.cy), s = E.vista.s;
+    c.save(); c.translate(p[0], p[1]); c.rotate(-q.rot * Math.PI / 180);
+    if (q.t === 'r') c.rect(-q.a * s, -q.b * s, 2 * q.a * s, 2 * q.b * s); else { c.moveTo(q.a * s, 0); c.ellipse(0, 0, q.a * s, q.b * s, 0, 0, 2 * Math.PI); }
+    c.restore();
+  }
+  function contornoUniao(L, cor, lw, traco) {
+    var s = E.vista.s, bx = [Infinity, Infinity, -Infinity, -Infinity];
+    L.forEach(function (q) { var p = paraTela(q.cx, q.cy), r = Math.hypot(q.a, q.b) * s; bx[0] = Math.min(bx[0], p[0] - r); bx[1] = Math.min(bx[1], p[1] - r); bx[2] = Math.max(bx[2], p[0] + r); bx[3] = Math.max(bx[3], p[1] + r); });
+    var m = lw * dpr + 2, x0 = Math.floor(bx[0] - m), y0 = Math.floor(bx[1] - m), w = Math.ceil(bx[2] - bx[0] + 2 * m), h = Math.ceil(bx[3] - bx[1] + 2 * m);
+    if (w <= 0 || h <= 0 || w > 8192 || h > 8192) return;
+    if (auxTraco.width < w || auxTraco.height < h) { auxTraco.width = Math.max(auxTraco.width, w); auxTraco.height = Math.max(auxTraco.height, h); }
+    actx.setTransform(1, 0, 0, 1, 0, 0); actx.clearRect(0, 0, w, h); actx.setTransform(1, 0, 0, 1, -x0, -y0);
+    actx.beginPath(); L.forEach(function (q) { caminhoForma(actx, q); });
+    actx.globalCompositeOperation = 'source-over'; actx.strokeStyle = cor; actx.lineWidth = 2 * lw * dpr; actx.lineJoin = 'round'; actx.setLineDash(traco || []); actx.stroke();
+    actx.globalCompositeOperation = 'destination-out'; actx.setLineDash([]); actx.fill('nonzero');
+    actx.globalCompositeOperation = 'source-over'; actx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(auxTraco, 0, 0, w, h, x0, y0, w, h);
+  }
+  function desenharObjeto(e, sel, fantasma) {
+    var L = Objetos.formas(e), m = Objetos.MODELOS[e.modelo]; if (!m) return;
+    var quente = e.temp != null && e.temp !== '' && !isNaN(e.temp), potente = !quente && +e.potencia > 0;
+    ctx.save(); ctx.globalAlpha = fantasma ? 0.3 : 0.42; ctx.fillStyle = m.cor;
+    L.forEach(function (q) { ctx.beginPath(); caminhoForma(ctx, q); ctx.fill(); });
+    ctx.restore();
+    if (fantasma) { contornoUniao(L, 'rgba(143,211,255,0.9)', 1.2, [5 * dpr, 4 * dpr]); return; }
+    if (sel) { contornoUniao(L, 'rgba(12,16,23,0.8)', 3); contornoUniao(L, '#ffffff', 1.6, [6 * dpr, 4 * dpr]); }
+    else if (quente) { contornoUniao(L, 'rgba(12,16,23,0.6)', 2.6); contornoUniao(L, corTemperatura(+e.temp), 1.5); }
+    else if (potente) { contornoUniao(L, 'rgba(12,16,23,0.6)', 2.6); contornoUniao(L, '#ff9f7a', 1.5); } // entrega calor ao ar
+    else contornoUniao(L, 'rgba(230,233,239,0.55)', 1);
+    if (sel) {
+      var b = Cena.caixa(e), p = paraTela((b[0] + b[2]) / 2, b[1]);
+      rotuloTela(e.nome || m.nome, p[0], p[1] - 12 * dpr, '#e6e9ef');
+      var c = paraTela((b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+      if (quente) rotuloTela(fmt(+e.temp, 1) + ' °C', c[0], c[1], +e.temp >= E.cfg.T0 ? '#ffb199' : '#a9d4ff');
+      else if (potente) rotuloTela(fmt(+e.potencia, 0) + ' W', c[0], c[1], '#ffb199');
+    }
+  }
   var COR_TRACO = { fonte: '#4fe39a', abertura: '#f0b44c', vao: '#8fd3ff' };
   function desenharElementos() {
     var s = E.vista.s, noGrupo = {};
@@ -775,6 +822,7 @@
     E.elementos.forEach(function (e, id) {
       var sel = id === E.sel || noGrupo[id];
       if (e.tipo === 'vetorial') { desenharVetorial(e); if (sel) contorno(e, '#ffffff', 2); return; }
+      if (e.tipo === 'objeto') { desenharObjeto(e, sel); return; }
       if (e.tipo === 'roda') {
         var pr = paraTela(e.cx, e.cy), rr = e.r * s;
         ctx.fillStyle = '#fff'; ctx.strokeStyle = sel ? '#8fd3ff' : '#111'; ctx.lineWidth = Math.max(2, rr * 0.18);
@@ -857,12 +905,16 @@
    * No retângulo a moldura é a própria forma; no polígono e no desenho livre é a caixa alinhada aos eixos que
    * contém os pontos (a forma gira, a caixa é recalculada). As alças de tamanho ficam nos cantos e no meio
    * dos lados; arrastar uma alça mantém parado o canto ou o lado oposto. A alça de giro fica acima da moldura. */
-  var FORMAS_EDITAVEIS = { circulo: 1, retangulo: 1, poligono: 1, pincel: 1 };
+  var FORMAS_EDITAVEIS = { circulo: 1, retangulo: 1, poligono: 1, pincel: 1, objeto: 1 };
   var GIRO_PX = 26, FOLGA_PX = 8; // distância da alça de giro à moldura e folga da caixa do polígono (px sem dpr)
   var CURSORES_TAM = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
   function moldura(e) {
     if (e.tipo === 'circulo') return { cx: e.cx, cy: e.cy, hw: e.r, hh: e.r, rot: 0, folga: 0 };
     if (e.tipo === 'retangulo') return { cx: e.cx, cy: e.cy, hw: e.w / 2, hh: e.h / 2, rot: e.rot || 0, folga: 0 };
+    if (e.tipo === 'objeto') { // na planta, o retângulo da base do objeto, girado com ele; no corte, a caixa
+      if (e.vista === 'planta') { var dm = Objetos.MODELOS[e.modelo].dim; return { cx: e.cx, cy: e.cy, hw: dm[0] / 2, hh: dm[1] / 2, rot: e.rot || 0, folga: 0 }; }
+      var bo = Cena.caixa(e); return { cx: (bo[0] + bo[2]) / 2, cy: (bo[1] + bo[3]) / 2, hw: (bo[2] - bo[0]) / 2, hh: (bo[3] - bo[1]) / 2, rot: 0, folga: 0 };
+    }
     var b = [Infinity, Infinity, -Infinity, -Infinity], r = e.raio || 0;
     e.pts.forEach(function (p) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); });
     return { cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2, hw: (b[2] - b[0]) / 2, hh: (b[3] - b[1]) / 2, rot: 0, folga: r + FOLGA_PX * dpr / E.vista.s };
@@ -881,6 +933,12 @@
     var L = [], f = moldura(e), s = E.vista.s;
     if (e.tipo === 'circulo') {
       [[1, 0], [0, -1], [-1, 0], [0, 1]].forEach(function (d, i) { L.push({ tipo: 'raio', chave: 'r' + i, p: paraTela(e.cx + d[0] * e.r, e.cy + d[1] * e.r) }); });
+      return L;
+    }
+    if (e.tipo === 'objeto') { // objeto pronto tem tamanho real: só gira, e só na planta (no corte, a gravidade fixa o que é para cima)
+      if (e.vista !== 'planta') return L;
+      var tg = deLocal(f, 0, -f.hh), gg = deLocal(f, 0, -f.hh - GIRO_PX * dpr / s);
+      L.push({ tipo: 'giro', chave: 'g', p: paraTela(gg[0], gg[1]), base: paraTela(tg[0], tg[1]) });
       return L;
     }
     if (e.tipo === 'poligono') e.pts.forEach(function (q, i) { L.push({ tipo: 'vertice', i: i, chave: 'v' + i, p: paraTela(q[0], q[1]) }); });
@@ -951,7 +1009,7 @@
     }
     if (h.tipo === 'giro') {
       d = normAng(angDoCentro(f, w[0], w[1]) - A.a0);
-      if (e.tipo === 'retangulo') {
+      if (e.tipo === 'retangulo' || e.tipo === 'objeto') {
         var r = normAng(o.rot + d); if (shift) r = Math.round(r / 15) * 15;
         e.rot = normAng(Math.round(r)); A.rotulo = 'Rotação ' + fmt(e.rot, 0) + '°';
       } else {
@@ -985,7 +1043,7 @@
     ctx.lineWidth = 1.2 * dpr;
     if (e.tipo !== 'circulo') {
       var hw = f.hw + f.folga, hh = f.hh + f.folga;
-      if (e.tipo !== 'retangulo') { // caixa do polígono ou do desenho livre
+      if (e.tipo !== 'retangulo' && !(e.tipo === 'objeto' && e.vista !== 'planta')) { // caixa do polígono, do desenho livre ou da base do objeto
         ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.setLineDash([4 * dpr, 4 * dpr]); ctx.beginPath();
         [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (c, i) { var q = deLocal(f, c[0] * hw, c[1] * hh), p = paraTela(q[0], q[1]); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
         ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
@@ -1114,6 +1172,11 @@
   }
   function desenharPrevia() {
     var d = E.desenho, A = E.arrasto, gap = 12 * dpr;
+    if (E.fantasma && modeloDaFerramenta(E.ferramenta)) { // objeto que vai ser posto: forma e altura em que fica
+      var fe = E.fantasma, fb = Cena.caixa(fe), fp = paraTela((fb[0] + fb[2]) / 2, fb[1]);
+      desenharObjeto(fe, false, true);
+      etiqueta(fe.nome + (fe.vista === 'planta' ? (fe.base > 0 ? '   apoiado a ' + Medidas.comprimento(fe.base) : '') : '   base em z ' + Medidas.comprimento(E.cfg.altura - fe.cy)), fp[0], fp[1] - 8 * dpr, 'meio', '#8fd3ff');
+    }
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
     if (d) {
       var a = paraTela(d.x0, d.y0), b = paraTela(d.x1, d.y1);
@@ -1292,6 +1355,7 @@
     }
     if (f === 'borracha') { var id = acertar(w[0], w[1]); if (id >= 0) { guardarHistorico(true); E.elementos.splice(id, 1); E.sel = -1; E.grupo = []; E.sondaHist = {}; reconstruir(); montarPainel(); } return; }
     if (f === 'sonda') { var qs = encaixar(w[0], w[1], ev); E.marca = null; adicionar({ tipo: 'sonda', x: qs[0], y: qs[1], grandeza: 'mod' }); return; }
+    if (modeloDaFerramenta(f)) { colocarObjeto(f.slice(7), w[0], w[1]); E.fantasma = null; return; }
     if (f === 'poligono') {
       if (!E.poligono) E.poligono = { pts: [] };
       var P = E.poligono.pts;
@@ -1307,6 +1371,7 @@
     if (E.poligono) E.poligono.mouse = ev.shiftKey && E.poligono.pts.length ? prenderAngulo(E.poligono.pts[E.poligono.pts.length - 1][0], E.poligono.pts[E.poligono.pts.length - 1][1], w[0], w[1]) : encaixar(w[0], w[1], ev, -1, E.poligono.pts);
     else if (!A && !E.desenho && DESENHA[E.ferramenta]) { if (ev.target === tela) encaixar(w[0], w[1], ev); else E.marca = null; } // mostra onde o clique cairia
     if (ev.target === tela) mostrarCursor(w);
+    if (!A && modeloDaFerramenta(E.ferramenta)) E.fantasma = ev.target === tela ? posicaoObjeto(E.ferramenta.slice(7), w[0], w[1]) : null;
     if (A && A.estado && !A.registrado && !A.mover) { empilhar(A.estado); E.ultimoHist = performance.now(); A.registrado = true; }
     if (A && A.pan) { E.vista.ox += p[0] - A.px; E.vista.oy += p[1] - A.py; A.px = p[0]; A.py = p[1]; rctx.clearRect(0, 0, rastro.width, rastro.height); return; }
     if (A && A.seta) { // direção pelo ângulo e velocidade pelo comprimento da seta; Ctrl muda só a direção
@@ -1412,6 +1477,7 @@
   tela.addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
   window.addEventListener('keydown', function (ev) {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    if (ev.key === 'Escape' && modeloDaFerramenta(E.ferramenta)) { escolherFerramenta('selecionar'); return; }
     if (ev.key === 'Escape') { E.poligono = null; E.desenho = null; E.marca = null; E.sel = -1; E.grupo = []; montarPainel(); return; }
     if (ev.key === 'Enter' && E.poligono) { fecharPoligono(); return; }
     if ((ev.key === 'Delete' || ev.key === 'Backspace') && selecionados().length) { apagarSelecionado(); ev.preventDefault(); return; }
@@ -1435,7 +1501,7 @@
     }
     if (ev.key === ' ') { alternarPlay(); ev.preventDefault(); return; }
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
-    FERRAMENTAS.forEach(function (f) { if (f && f[2].toLowerCase() === ev.key.toLowerCase()) escolherFerramenta(f[0]); });
+    FERRAMENTAS.forEach(function (f) { if (f && f[2] && f[2].toLowerCase() === ev.key.toLowerCase()) escolherFerramenta(f[0]); });
   });
 
   // ---------------- importação de imagem (planta ou silhueta de veículo) ----------------
@@ -1639,8 +1705,8 @@
         }, '°', 1, 'Inclinação do traço do início para o fim, no sentido anti-horário a partir da horizontal para a direita. Gira em torno do início.'));
       }
     } else {
-      var nomeRef = e.tipo === 'sonda' ? 'Posição' : 'Centro';
-      var dicaRef = e.tipo === 'circulo' || e.tipo === 'retangulo' || e.tipo === 'roda' ? 'Centro do objeto.' : e.tipo === 'sonda' ? 'Ponto medido.' : 'Centro do retângulo que envolve o objeto.';
+      var nomeRef = e.tipo === 'sonda' ? 'Posição' : e.tipo === 'objeto' && e.vista !== 'planta' ? 'Base' : 'Centro';
+      var dicaRef = e.tipo === 'objeto' ? (e.vista === 'planta' ? 'Centro da base do objeto, visto de cima.' : 'Ponto do meio da base do objeto, onde ele se apoia. z é a altura dessa base.') : e.tipo === 'circulo' || e.tipo === 'retangulo' || e.tipo === 'roda' ? 'Centro do objeto.' : e.tipo === 'sonda' ? 'Ponto medido.' : 'Centro do retângulo que envolve o objeto.';
       g.appendChild(campoXZ(nomeRef, function () { return Medidas.centro(e); }, function (x, y) { var c = Medidas.centro(e); mover(e, x - c[0], y - c[1]); }, dicaRef));
       if (e.tipo === 'poligono') {
         var vs = grupo('Vértices (' + e.pts.length + ')', false, 'Coordenadas de cada vértice, na ordem em que foram desenhados.');
@@ -1740,6 +1806,27 @@
     });
     box.appendChild(g);
   }
+  /* Painel do objeto pronto: tamanho real (só leitura), orientação, posição na terceira dimensão e calor. */
+  function montarPainelObjeto(box, e, r) {
+    var m = Objetos.MODELOS[e.modelo], planta = e.vista === 'planta';
+    var mudouW = function () { Objetos.atualizarExtensao(e); r(); atualizarFaixa(); };
+    box.appendChild(el('div', { class: 'nota', texto: 'Tamanho real: ' + textoDim(m) + '. Vista ' + (planta ? 'de cima' : 'em corte') + '.' }));
+    if (planta) {
+      box.appendChild(campoNum('Rotação', e.rot || 0, -180, 180, 1, '°', function (v) { e.rot = v; r(); }, { dec: 0, dica: 'Giro em torno do eixo vertical, no sentido anti-horário. Na tela, arraste a bolinha acima do objeto (Shift prende em 15°).' }));
+      box.appendChild(campoNum('Altura da base', e.base || 0, 0, 2.5, 0.01, 'm', function (v) { e.base = Math.max(0, v); mudouW(); }, { dec: 2,
+        dica: 'Altura em que o objeto se apoia, acima do piso: 0 no chão, cerca de 0,75 m sobre uma mesa, 0,62 m sobre a cama. Ao pôr um aparelho sobre um móvel, ela é preenchida sozinha.' }));
+    } else {
+      box.appendChild(el('div', { class: 'campo' }, [el('label', {}, [rotulo('Face na tela', 'Qual face do objeto fica de frente para quem olha o corte. Lado: o comprimento fica na horizontal da tela. Frente: a largura fica na horizontal (por exemplo, a cama vista dos pés).')]),
+        chips([['lado', 'Lado'], ['frente', 'Frente']], e.lado || 'lado', function (v) { guardarHistorico(true); e.lado = v; mudouW(); montarPainel(); })]));
+      box.appendChild(campoNum('Profundidade', e.prof || 0, 0, Math.max(5, E.cfg.espessura || 0), 0.01, 'm', function (v) { e.prof = Math.max(0, v); mudouW(); }, { dec: 2,
+        dica: 'Distância do centro do objeto até a face da frente do ambiente, na direção perpendicular à tela.' }));
+    }
+    var faixa = el('div', { class: 'nota' });
+    function atualizarFaixa() { faixa.textContent = (planta ? 'Ocupa da altura ' : 'Ocupa na profundidade, de ') + fmt(e.z0, 2) + ' m a ' + fmt(e.z1, 2) + ' m' + (planta ? ' acima do piso.' : '.'); }
+    atualizarFaixa(); box.appendChild(faixa);
+    if (m.calor) box.appendChild(el('div', { class: 'nota', texto: 'Calor típico: ' + m.calor.sens + ' W sensíveis' + (m.calor.P !== m.calor.sens ? ' (' + m.calor.P + ' W no total; o restante é calor latente, o vapor de água da respiração e da pele, que não aquece o ar)' : '') + '. Ajuste em Calor, abaixo.' }));
+    box.appendChild(campoTemp(e));
+  }
   var refSel = {};
   function numOu(v, d) { return v == null || v === '' || isNaN(v) ? d : +v; }
   // lista de escolha com rótulo e dica; opcoes: [valor, texto]
@@ -1823,7 +1910,8 @@
     var e = E.elementos[E.sel];
     if (!e) { box.appendChild(el('div', { class: 'nota', texto: 'Nada selecionado. Desenhe com as ferramentas à esquerda; use Selecionar para editar.' })); montarSonda(); return; }
     var r = function () { reconstruir(); };
-    var cab = el('div', { class: 'linha cabecalho' }, [el('b', {}, [rotulo(NOMES[e.tipo] + (e.nome ? ': ' + e.nome : ''), DICA_TIPO[e.tipo])])]);
+    var titulo = e.tipo === 'objeto' ? e.nome || Objetos.MODELOS[e.modelo].nome : NOMES[e.tipo] + (e.nome ? ': ' + e.nome : '');
+    var cab = el('div', { class: 'linha cabecalho' }, [el('b', {}, [rotulo(titulo, e.tipo === 'objeto' ? Objetos.MODELOS[e.modelo].descricao : DICA_TIPO[e.tipo])])]);
     if (e.tipo === 'fonte' || e.tipo === 'abertura' || e.tipo === 'vao') {
       cab.appendChild(el('button', { texto: e.fechada ? 'Fechada' : 'Aberta', class: 'alternar' + (e.fechada ? '' : ' ativo'),
         'data-dica': 'Abre ou fecha sem apagar. Clicar de novo no item já selecionado faz o mesmo.',
@@ -1868,8 +1956,8 @@
       box.appendChild(campoTemp(e));
     } else if (e.tipo === 'roda') {
       box.appendChild(campoNum('Raio', e.r, 0.05, 1, 0.01, 'm', function (v) { e.r = v; }, { dec: 2 }));
-    }
-    var g3 = grupo3D(e, r); if (g3) box.appendChild(g3);
+    } else if (e.tipo === 'objeto') montarPainelObjeto(box, e, r);
+    var g3 = e.tipo === 'objeto' ? null : grupo3D(e, r); if (g3) box.appendChild(g3); // no objeto pronto, a faixa sai do modelo 3D (painel próprio)
     if (e.tipo === 'abertura') box.appendChild(grupoFora(e, r));
     if (Cena.SOLIDOS[e.tipo] && e.tipo !== 'mascara' && e.tipo !== 'vetorial') box.appendChild(grupoCalor(e, r));
     if (e.tipo === 'vao' || e.tipo === 'abertura' || Cena.SOLIDOS[e.tipo]) { box.appendChild(refSel.termica = el('div', { class: 'grandezas' })); atualizarTermicaSel(); }
@@ -2413,18 +2501,159 @@
     baixar('simulacao_ar.csv', linhas.join('\n'), 'text/csv');
   }
 
+  // ---------------- biblioteca de objetos prontos (js/objetos.js) ----------------
+  var DICA_OBJETO = 'clique na cena para pôr o objeto, em tamanho real. No corte, ele desce até apoiar no piso ou em outro objeto; na planta, aparelhos e a pessoa deitada ficam no topo do móvel embaixo deles. Esc volta para Selecionar.';
+  function modeloDaFerramenta(f) { return f && f.slice(0, 7) === 'objeto:' ? Objetos.MODELOS[f.slice(7)] : null; }
+  function categoriaDo(id) { for (var i = 0; i < Objetos.CATEGORIAS.length; i++) if (Objetos.CATEGORIAS[i].modelos.indexOf(id) >= 0) return Objetos.CATEGORIAS[i]; return null; }
+  // vista da cena: a declarada em cfg.vista ou, sem ela, corte vertical quando há gravidade e planta quando não há
+  function vistaCena() { return E.cfg.vista || (E.cfg.gravidade ? 'corte' : 'planta'); }
+  function textoDim(m) { var d = m.dim; return 'base ' + fmt(Math.max(d[0], d[1]), 2) + ' × ' + fmt(Math.min(d[0], d[1]), 2) + ' m, altura ' + fmt(d[2], 2) + ' m'; }
+  /* Ícone do modelo desenhado a partir das próprias peças, visto de lado (projeção no plano x-z). */
+  function iconeModelo(m) {
+    var u = m.icone === 'frente' ? 1 : 0, kk = 1 - u; // eixo horizontal do ícone (x: de lado; y: de frente) e o que sai da tela
+    var W = 34, H = 24, d = m.dim, k = Math.min((W - 4) / d[u], (H - 4) / d[2]), ox = W / 2, oy = H - 2 - (H - 4 - d[2] * k) / 2, partes = '';
+    m.pecas.forEach(function (p) {
+      var ret = p.f === 'caixa' || (p.f === 'cilindro' && p.eixo !== kk), cx = ox + p.c[u] * k, cy = oy - p.c[2] * k, a = Math.max(0.5, p.r[u] * k), b = Math.max(0.5, p.r[2] * k);
+      partes += ret ? '<rect x="' + (cx - a).toFixed(2) + '" y="' + (cy - b).toFixed(2) + '" width="' + (2 * a).toFixed(2) + '" height="' + (2 * b).toFixed(2) + '"/>'
+        : '<ellipse cx="' + cx.toFixed(2) + '" cy="' + cy.toFixed(2) + '" rx="' + a.toFixed(2) + '" ry="' + b.toFixed(2) + '"/>';
+    });
+    return '<svg class="icone-modelo" viewBox="0 0 ' + W + ' ' + H + '" fill="currentColor" fill-opacity="0.55" stroke="none">' + partes + '</svg>';
+  }
+  /* Botão de categoria na barra da esquerda. Ao passar o mouse (ou clicar, ou Enter/seta para a direita no
+   * teclado) abre ao lado um submenu com os modelos da categoria. */
+  var submenus = [];
+  function montarCategoria(nav, cat) {
+    var b = el('button', { class: 'categoria', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+      html: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICONES[cat.id] + '</svg><span>' + cat.nome + '</span>' });
+    b.dataset.cat = cat.id;
+    var menu = el('div', { class: 'submenu', role: 'menu' }); menu.hidden = true;
+    menu.appendChild(el('div', { class: 'titulo', texto: cat.nome }));
+    cat.modelos.forEach(function (id) {
+      var m = Objetos.MODELOS[id];
+      var it = el('button', { role: 'menuitem', html: iconeModelo(m) + '<span class="nome">' + m.nome + '</span><span class="dim">' + textoDim(m) + '</span>' });
+      it.dataset.f = 'objeto:' + id;
+      var mostrar = function () { desc.textContent = m.descricao; };
+      it.addEventListener('mouseenter', mostrar); it.addEventListener('focus', mostrar);
+      it.addEventListener('click', function () { escolherFerramenta('objeto:' + id); fechar(); });
+      it.addEventListener('keydown', function (ev) {
+        var itens = Array.prototype.slice.call(menu.querySelectorAll('button')), i = itens.indexOf(it);
+        if (ev.key === 'ArrowDown') { itens[(i + 1) % itens.length].focus(); ev.preventDefault(); }
+        else if (ev.key === 'ArrowUp') { itens[(i - 1 + itens.length) % itens.length].focus(); ev.preventDefault(); }
+        else if (ev.key === 'Escape' || ev.key === 'ArrowLeft') { fechar(); b.focus(); ev.preventDefault(); ev.stopPropagation(); }
+      });
+      menu.appendChild(it);
+    });
+    var desc = el('div', { class: 'descricao', 'aria-live': 'polite', texto: cat.dica });
+    menu.appendChild(desc); // descrição do modelo sob o mouse, dentro do próprio submenu (uma dica solta cobriria os outros itens)
+    menu.addEventListener('mouseleave', function () { desc.textContent = cat.dica; });
+    document.body.appendChild(menu);
+    var relogio = null;
+    function abrir(foco) {
+      clearTimeout(relogio); submenus.forEach(function (f) { if (f !== fechar) f(); });
+      var r = b.getBoundingClientRect(); menu.hidden = false;
+      menu.style.left = (r.right + 6) + 'px';
+      menu.style.top = Math.max(6, Math.min(r.top - 8, window.innerHeight - menu.offsetHeight - 6)) + 'px';
+      b.setAttribute('aria-expanded', 'true');
+      if (foco) menu.querySelector('button').focus();
+    }
+    function fechar() { clearTimeout(relogio); menu.hidden = true; b.setAttribute('aria-expanded', 'false'); }
+    function adiar() { clearTimeout(relogio); relogio = setTimeout(fechar, 280); } // tempo para levar o mouse do botão ao submenu
+    submenus.push(fechar);
+    b.addEventListener('mouseenter', function () { abrir(false); });
+    b.addEventListener('mouseleave', adiar);
+    menu.addEventListener('mouseenter', function () { clearTimeout(relogio); });
+    menu.addEventListener('mouseleave', adiar);
+    b.addEventListener('click', function (ev) { abrir(ev.detail === 0); }); // o clique também abre (o mouse já pode tê-lo aberto); pelo teclado, foca o primeiro item
+    b.addEventListener('keydown', function (ev) { if (ev.key === 'ArrowRight' || ev.key === 'Enter' || ev.key === ' ') { abrir(true); ev.preventDefault(); } });
+    nav.appendChild(b);
+  }
+  /* Posição em que o objeto fica ao ser posto em (x, y).
+   * Corte: o objeto desce até apoiar no piso (borda de baixo) ou na superfície de outro sólido. Para cada coluna
+   * de largura dx sob o objeto, o ponto mais baixo dele desce até a primeira célula sólida; o objeto para no
+   * primeiro contato. Se o ponto clicado já está dentro de um sólido, o objeto sobe até ficar sobre ele. Outro objeto
+   * pronto só conta se as faixas dos dois na profundidade se cruzam.
+   * Planta: aparelhos e a pessoa deitada (modelo.sobre) ficam na altura do topo do objeto embaixo do centro. */
+  function posicaoObjeto(id, x, y) {
+    var vista = vistaCena(), e = Objetos.novo(id, vista, x, y, Cena.espessura3D ? Cena.espessura3D(E.cfg) : E.cfg.espessura);
+    var cadeira = id === 'pessoa-sentada' ? sentarNaCadeira(e, x, y) : null;
+    if (cadeira && vista !== 'planta') { e.cy = cadeira.cy; return e; } // pés no mesmo piso da cadeira, mesmo que entrem sob uma mesa
+    x = e.cx; y = vista === 'planta' ? e.cy : y;
+    if (vista === 'planta') {
+      if (Objetos.MODELOS[id].sobre) {
+        var topo = 0;
+        E.elementos.forEach(function (o) { if (o.tipo === 'objeto') topo = Math.max(topo, Objetos.topo(o, x, y)); });
+        e.base = Math.round(topo * 1000) / 1000; Objetos.atualizarExtensao(e);
+      }
+      return e;
+    }
+    var dx = E.esc.dx, H = E.cfg.altura, L = Objetos.formas(e), b = Cena.caixa(e), passo = Math.max(dx / 2, 0.005);
+    var solido = function (px, py) {
+      if (py >= H) return true;
+      for (var i = 0; i < E.elementos.length; i++) {
+        var o = E.elementos[i];
+        if (o.tipo === 'objeto' && (o.z1 <= e.z0 || o.z0 >= e.z1)) continue; // em profundidades diferentes, um passa ao lado do outro
+        if (Cena.SOLIDOS[o.tipo] && Cena.ocupa(o, px, py, dx)) return true;
+      }
+      return false;
+    };
+    var desce = Infinity, sobe = 0;
+    for (var px = b[0] + passo / 2; px < b[2]; px += passo) {
+      var fundo = -Infinity; // ponto mais baixo do objeto nesta coluna (y cresce para baixo)
+      L.forEach(function (q) {
+        var t = (px - q.cx) / q.a; if (Math.abs(t) > 1) return;
+        fundo = Math.max(fundo, q.cy + (q.t === 'r' ? q.b : q.b * Math.sqrt(1 - t * t)));
+      });
+      if (!isFinite(fundo)) continue;
+      var py = fundo - 1e-6, d = 0;
+      if (solido(px, py)) { while (d < 1.5 && solido(px, py - d)) d += passo; sobe = Math.max(sobe, d); continue; }
+      while (py + d < H + passo && !solido(px, py + d + passo)) d += passo;
+      desce = Math.min(desce, d);
+    }
+    e.cy = sobe > 0 ? y - sobe : y + (isFinite(desce) ? desce : 0);
+    e.cy = Math.min(e.cy, H);
+    return e;
+  }
+  /* Pessoa sentada posta sobre uma cadeira: fica com as costas no encosto, virada para o mesmo lado da cadeira.
+   * Nos modelos, o encosto da cadeira está 0,225 m atrás do centro dela e as costas da pessoa, 0,40 m atrás do
+   * centro da caixa da pessoa; logo o centro da pessoa fica 0,175 m à frente do centro da cadeira. No corte, os pés
+   * ficam no piso da cadeira, sem a descida até o apoio, para que possam entrar sob uma mesa. */
+  function sentarNaCadeira(e, x, y) {
+    var c = null;
+    E.elementos.forEach(function (o) {
+      if (o.tipo !== 'objeto' || o.modelo !== 'cadeira' || o.vista !== e.vista) return;
+      var b = Cena.caixa(o); if (x >= b[0] && x <= b[2] && (e.vista !== 'planta' || (y >= b[1] && y <= b[3]))) c = o;
+    });
+    if (!c) return null;
+    var u = 0.175 * (c.espelhar ? -1 : 1);
+    e.espelhar = c.espelhar;
+    if (e.vista === 'planta') { var a = (c.rot || 0) * Math.PI / 180; e.rot = c.rot || 0; e.cx = c.cx + u * Math.cos(a); e.cy = c.cy - u * Math.sin(a); }
+    else if ((c.lado || 'lado') === 'lado') { e.cx = c.cx + u; e.prof = c.prof; }
+    else { e.lado = 'frente'; e.cx = c.cx; e.prof = c.prof + u; }
+    Objetos.atualizarExtensao(e);
+    return c;
+  }
+  function colocarObjeto(id, x, y) {
+    var e = posicaoObjeto(id, x, y);
+    if ((e.temp != null || +e.potencia > 0) && !E.cfg.termico) { E.cfg.termico = true; montarPainelFluido(); montarPainelVisual(); }
+    adicionar(e);
+  }
+
   // ---------------- botões ----------------
   function escolherFerramenta(f) {
     if (f === 'importar' || f === 'importarPerfil') { E.modoImport = f === 'importar' ? 'planta' : 'perfil'; $('arqPlanta').click(); return; }
-    E.ferramenta = f; E.poligono = null; E.desenho = null; E.marca = null;
-    Array.prototype.forEach.call($('ferramentas').querySelectorAll('button'), function (b) { b.classList.toggle('ativo', b.dataset.f === f); });
-    $('dica').textContent = DICAS[f] || ''; E._dica = null;
+    E.ferramenta = f; E.poligono = null; E.desenho = null; E.marca = null; E.fantasma = null;
+    var mod = modeloDaFerramenta(f), cat = mod ? categoriaDo(mod.id) : null;
+    Array.prototype.forEach.call(document.querySelectorAll('#ferramentas button, .submenu button'), function (b) {
+      b.classList.toggle('ativo', b.dataset.f === f || (!!cat && b.dataset.cat === cat.id));
+    });
+    $('dica').textContent = mod ? mod.nome + ': ' + DICA_OBJETO : DICAS[f] || ''; E._dica = null;
     tela.style.cursor = f === 'selecionar' ? 'default' : 'crosshair';
   }
   function montarFerramentas() {
     var nav = $('ferramentas');
     FERRAMENTAS.forEach(function (f) {
       if (!f) { nav.appendChild(el('div', { class: 'sep' })); return; }
+      if (f[0] === '@objetos') { Objetos.CATEGORIAS.forEach(function (c) { montarCategoria(nav, c); }); return; }
       var b = el('button', { html: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + ICONES[f[0]] + '</svg><span>' + f[1] + '</span>' });
       b.dataset.f = f[0]; b.addEventListener('click', function () { escolherFerramenta(f[0]); });
       Dica.definir(b, f[1] + ' (tecla ' + f[2] + '). ' + (DICAS[f[0]] || (f[0] === 'importar' ? 'Abre uma imagem de planta; os traços escuros viram paredes.' : 'Abre a silhueta de um veículo para o túnel de vento.')));

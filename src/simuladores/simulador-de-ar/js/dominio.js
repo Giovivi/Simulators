@@ -4,6 +4,8 @@
 var Dominio = (function () {
   'use strict';
 
+  function Obj() { return typeof Objetos !== 'undefined' ? Objetos : require('./objetos.js'); }
+
   // ---------------- mudança de tamanho ----------------
   function caixaPontos(e) {
     var b = [Infinity, Infinity, -Infinity, -Infinity];
@@ -18,6 +20,7 @@ var Dominio = (function () {
     }
     if (e.tipo === 'mascara') { inc(e.x0, e.y0); inc(e.x0 + e.mw * e.esc, e.y0 + e.mh * e.esc); }
     if (e.tipo === 'vetorial') { inc(e.x0, e.y0); inc(e.x0 + e.larg * e.esc, e.y0 + e.alt * e.esc); }
+    if (e.tipo === 'objeto') { var bo = Obj().caixa(e); inc(bo[0], bo[1]); inc(bo[2], bo[3]); }
     return b;
   }
 
@@ -51,7 +54,7 @@ var Dominio = (function () {
       if ('x1' in e) { e.x1 = fx(e.x1); e.x2 = fx(e.x2); e.y1 = fy(e.y1); e.y2 = fy(e.y2); }
       if (e.pts) e.pts.forEach(function (p) { p[0] = fx(p[0]); p[1] = fy(p[1]); });
       if (e.tipo === 'sonda') { e.x = fx(e.x); e.y = fy(e.y); }
-      if (e.tipo === 'circulo' || e.tipo === 'roda') { e.cx += modoX === 'deslocar' ? dL : 0; e.cy += modoY === 'deslocar' ? dH : 0; }
+      if (e.tipo === 'circulo' || e.tipo === 'roda' || e.tipo === 'objeto') { e.cx += modoX === 'deslocar' ? dL : 0; e.cy += modoY === 'deslocar' ? dH : 0; }
       if (e.tipo === 'mascara' || e.tipo === 'vetorial') { e.x0 += modoX === 'deslocar' ? dL : 0; e.y0 += modoY === 'deslocar' ? dH : 0; }
       if (e.tipo === 'retangulo') {
         var reto = Math.abs(Math.sin(e.rot * Math.PI / 90)) < 1e-9; // 0, 90, 180 ou 270 graus

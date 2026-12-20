@@ -19,6 +19,9 @@ var Medidas = (function () {
       case 'mascara': var W = e.mw * e.esc, H = e.mh * e.esc; return [[e.x0, e.y0], [e.x0 + W, e.y0], [e.x0 + W, e.y0 + H], [e.x0, e.y0 + H]];
       case 'sonda': return [[e.x, e.y]];
       case 'vetorial': return pontosVetorial(e);
+      case 'objeto': // cantos da caixa e, no corte, o ponto do piso do objeto
+        var b = Dom.caixaPontos(e), q = [[b[0], b[3]], [b[2], b[3]], [b[2], b[1]], [b[0], b[1]]];
+        return q.concat([[e.cx, e.cy]]);
     }
     return [];
   }
@@ -53,6 +56,10 @@ var Medidas = (function () {
           c.tracos.forEach(function (q) { for (var k = 0; k + 3 < q.length && r.length < 20000; k += 2) r.push([e.x0 + q[k] * e.esc, e.y0 + q[k + 1] * e.esc, e.x0 + q[k + 2] * e.esc, e.y0 + q[k + 3] * e.esc]); });
           c.aneis.forEach(function (q) { for (var k = 0; k < q.length && r.length < 20000; k += 2) { var m = (k + 2) % q.length; r.push([e.x0 + q[k] * e.esc, e.y0 + q[k + 1] * e.esc, e.x0 + q[m] * e.esc, e.y0 + q[m + 1] * e.esc]); } });
         });
+        return r;
+      case 'objeto':
+        p = pontos(e).slice(0, 4);
+        for (i = 0; i < 4; i++) { var q2 = p[(i + 1) % 4]; r.push([p[i][0], p[i][1], q2[0], q2[1]]); }
         return r;
       case 'pincel':
         for (i = 0; i + 1 < e.pts.length; i++) r.push([e.pts[i][0], e.pts[i][1], e.pts[i + 1][0], e.pts[i + 1][1]]);
